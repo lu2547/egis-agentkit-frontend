@@ -487,7 +487,6 @@ async function send() {
       signal,
     );
     if (generation !== current || sid.value !== targetSid) return;
-    fileRevision.value++;
     if (invitationDirty.value || pendingExperts.value.length) {
       invitationRequestId ||=
         (!invitationDirty.value &&
@@ -577,27 +576,42 @@ function searchNext(direction: number) {
 }
 watch(searchQuery, refreshSearch);
 watch(() => conversation.state.value.messages, refreshSearch, { deep: true });
-const artifactRevision = computed(
-  () =>
-    `${fileRevision.value}-${conversation.state.value.phase}-${conversation.state.value.messages.filter((message) => message.finished_at).length}`,
+const workspaceCompletion = ref(0);
+let workspaceRefreshPending = false;
+watch(
+  [
+    sid,
+    conversation.replyCompletion,
+    () => activeWorkers.value.length > 0,
+    () => conversation.state.value.phase === "idle",
+  ],
+  (
+    [sessionId, completion, expertsActive, idle],
+    [previousSessionId, previousCompletion, expertsWereActive],
+  ) => {
+    if (sessionId !== previousSessionId) {
+      workspaceRefreshPending = false;
+      return;
+    }
+    if (
+      completion !== previousCompletion ||
+      (expertsWereActive && !expertsActive)
+    )
+      workspaceRefreshPending = true;
+    if (workspaceRefreshPending && idle && !expertsActive) {
+      workspaceRefreshPending = false;
+      workspaceCompletion.value++;
+    }
+  },
 );
-const workspaceRevision = computed(() => {
-  const { messages } = conversation.state.value;
-  const completedTools = messages.reduce(
-    (count, message) =>
-      count +
-      message.content.filter(
-        (block) => block.type === "tool_result" && block.finished_at,
-      ).length,
-    0,
-  );
-  return `${artifactRevision.value}-${completedTools}`;
-});
+const workspaceRevision = computed(
+  () => `${fileRevision.value}-${workspaceCompletion.value}`,
+);
 const replyArtifacts = ref<ReplyArtifact[]>([]);
 let artifactController: AbortController | null = null;
 onScopeDispose(() => artifactController?.abort());
 watch(
-  () => [sid.value, artifactRevision.value],
+  [sid, workspaceRevision],
   async ([sessionId], previous) => {
     artifactController?.abort();
     if (previous?.[0] !== sessionId) replyArtifacts.value = [];

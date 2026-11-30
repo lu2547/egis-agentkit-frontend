@@ -66,6 +66,7 @@ export function useConversation() {
   const task = shallowRef<Task | null>(null),
     executionPhase = shallowRef<SessionExecutionPhase | null>(null),
     state = shallowRef(new ConversationEvents()),
+    replyCompletion = ref(0),
     loading = ref(false),
     error = ref(""),
     hasMore = ref(false),
@@ -166,6 +167,7 @@ export function useConversation() {
         false,
       );
       pendingInputId = null;
+      if (state.value.phase === "idle") replyCompletion.value++;
       if (
         state.value.phase === "idle" &&
         !history.messages.some((message) => message.role === "assistant")
@@ -209,6 +211,7 @@ export function useConversation() {
       (event: AgentEvent) => {
         if (!scope.owns(current)) return;
         ++eventGeneration;
+        const previousPhase = state.value.phase;
         if (!state.value.apply(event)) return;
         observeChatQueue(current.key, event);
         if (event.type === EventType.CUSTOM) {
@@ -253,8 +256,9 @@ export function useConversation() {
         }
         const replyEnded =
           event.type === EventType.REPLY_END && state.value.phase === "idle";
-        if (replyEnded)
-          pendingInputId = null;
+        if (event.type === EventType.REPLY_END && previousPhase !== "idle")
+          replyCompletion.value++;
+        if (replyEnded) pendingInputId = null;
         publish(replyEnded);
         if (
           event.type === EventType.CUSTOM &&
@@ -589,6 +593,7 @@ export function useConversation() {
     syncQueuedMessages,
     forgetCollaborator,
     replyFeedback,
+    replyCompletion,
     task,
     state,
     loading,

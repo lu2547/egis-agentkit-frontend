@@ -108,11 +108,18 @@ test("file-tab keyboard navigation and close are scoped to the current conversat
   ).toHaveAttribute("aria-selected", "true");
 });
 
-test("an open preview follows tool writes before the reply finishes", async ({
+test("an open preview refreshes on demand during a reply and once when it ends", async ({
   page,
   request,
 }) => {
   let content = "original diagram";
+  let previewReads = 0;
+  let artifactReads = 0;
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/manager/projects/project-1/file") previewReads++;
+    if (path === "/api/manager/tasks/s1/artifacts") artifactReads++;
+  });
   await page.route("**/api/manager/projects/project-1/file?**", (route) =>
     route.fulfill({ contentType: "text/plain", body: content }),
   );
@@ -121,6 +128,7 @@ test("an open preview follows tool writes before the reply finishes", async ({
   await panel.locator(".file-open").filter({ hasText: "first.txt" }).click();
   const preview = panel.locator(".file-preview:visible .text-preview");
   await expect(preview).toHaveText("original diagram");
+  const beforeReply = { previewReads, artifactReads };
   await page
     .locator(".composer > .t-textarea textarea")
     .fill("长任务：更新图表");
@@ -145,9 +153,22 @@ test("an open preview follows tool writes before the reply finishes", async ({
           tool_call_name: "Write",
         },
         { type: "TOOL_RESULT_END", tool_call_id: "write-1", state: "success" },
+        { type: "TEXT_BLOCK_START", block_id: "progress" },
+        {
+          type: "TEXT_BLOCK_DELTA",
+          block_id: "progress",
+          delta: "图表已更新，继续处理。",
+        },
+        { type: "TEXT_BLOCK_END", block_id: "progress" },
       ],
     },
   });
+  await expect(page.locator(".assistant-message").last()).toContainText(
+    "图表已更新，继续处理。",
+  );
+  await expect(preview).toHaveText("original diagram");
+  expect({ previewReads, artifactReads }).toEqual(beforeReply);
+  await panel.getByRole("button", { name: "刷新文件", exact: true }).click();
   await expect(preview).toHaveText("updated diagram");
   await expect(
     page.getByRole("button", { name: "停止生成", exact: true }),
@@ -160,9 +181,69 @@ test("an open preview follows tool writes before the reply finishes", async ({
     },
   });
   await expect(preview).toHaveText("final diagram");
-  content = "manually updated diagram";
-  await panel.getByRole("button", { name: "刷新文件", exact: true }).click();
-  await expect(preview).toHaveText("manually updated diagram");
+  expect(previewReads).toBe(beforeReply.previewReads + 2);
+  expect(artifactReads).toBe(beforeReply.artifactReads + 1);
+});
+
+test("the workspace waits for active experts before refreshing", async ({
+  page,
+  request,
+}) => {
+  let name = "original.txt";
+  let fileReads = 0;
+  await page.route("**/api/manager/projects/project-1/files?**", (route) => {
+    fileReads++;
+    return route.fulfill({
+      json: { items: [{ name, path: name, size: 20, is_directory: false }] },
+    });
+  });
+  await page.goto("/tasks/s1");
+  const panel = page.locator(".workspace-panel");
+  await expect(panel.getByText("original.txt", { exact: true })).toBeVisible();
+  const initialReads = fileReads;
+  await page.locator(".composer textarea").fill("长任务：专家生成报告");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "停止生成", exact: true }),
+  ).toBeVisible();
+  const worker = {
+    worker_session_id: "report-worker",
+    worker_agent_id: "report-agent",
+    display_name: "报告专家",
+    started_at: new Date().toISOString(),
+    activities: [],
+  };
+  name = "draft.txt";
+  await request.post(`${api}/__test/events`, {
+    data: {
+      session_id: "s1",
+      events: [
+        {
+          type: "CUSTOM",
+          name: "collaborator_progress",
+          value: { ...worker, status: "running", revision: 1 },
+        },
+        { type: "REPLY_END", finished_reason: "completed" },
+      ],
+    },
+  });
+  await expect(page.getByText("主助理已结束，1 位专家仍在处理")).toBeVisible();
+  expect(fileReads).toBe(initialReads);
+  name = "final.txt";
+  await request.post(`${api}/__test/events`, {
+    data: {
+      session_id: "s1",
+      events: [
+        {
+          type: "CUSTOM",
+          name: "collaborator_progress",
+          value: { ...worker, status: "completed", revision: 2 },
+        },
+      ],
+    },
+  });
+  await expect(panel.getByText("final.txt", { exact: true })).toBeVisible();
+  expect(fileReads).toBe(initialReads + 1);
 });
 
 test("refresh during initial loading completes the new request rather than keeping a partial preview", async ({
@@ -189,10 +270,7 @@ test("refresh during initial loading completes the new request rather than keepi
     const panel = page.locator(".workspace-panel");
     await panel.locator(".file-open").filter({ hasText: "first.txt" }).click();
     await expect.poll(() => calls).toBe(1);
-    await page
-      .locator(".composer > .t-textarea textarea")
-      .fill("长任务：读取期间继续工作");
-    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    await panel.getByRole("button", { name: "刷新文件", exact: true }).click();
     await expect(panel.locator(".text-preview")).toHaveText(
       "first.txt content",
     );
