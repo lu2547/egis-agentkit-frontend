@@ -858,6 +858,7 @@ onUnmounted(() => {
                 :project-id="projectId"
                 :area="item.area"
                 :path="item.path"
+                :active="visible && tab === 'preview' && activePreview === previewKey(item)"
                 :anchor="item.anchor"
                 @reference="(value, accept) => emit('reference', value, accept)"
                 @saved="emit('uploaded')"
