@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { marked } from "marked";
+import { useRouter } from "vue-router";
+import { expertTrialDestination } from "../../domain/expertTrial";
 import DOMPurify from "dompurify";
 import type { TextAnnotation } from "../../domain/textAnnotations";
+const router = useRouter();
 const props = defineProps<{ text: string; annotations?: TextAnnotation[] }>();
 const emit = defineEmits<{
   file: [path: string];
@@ -64,6 +67,17 @@ function link(event: MouseEvent) {
   if (!target) return;
   const href = target.getAttribute("href");
   if (!href) return;
+  const trial = expertTrialDestination(href);
+  if (trial) {
+    if (
+      !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey &&
+      target.target !== "_blank"
+    ) {
+      event.preventDefault();
+      void router.push(trial);
+    }
+    return;
+  }
   if (href.startsWith("#annotation-")) {
     const annotation = props.annotations?.find(
       (item) =>

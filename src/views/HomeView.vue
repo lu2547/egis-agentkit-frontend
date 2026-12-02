@@ -15,6 +15,7 @@ import CollaboratorChips from "../components/conversation/CollaboratorChips.vue"
 import ComposerProjectBar from "../components/composer/ComposerProjectBar.vue";
 import PromptStarterList from "../components/composer/PromptStarterList.vue";
 import WorkspacePanel from "../components/workspace/WorkspacePanel.vue";
+import { trialDraft } from "../domain/expertTrial";
 import { manager } from "../api/manager";
 import { errorText } from "../api/http";
 import { useIdentity } from "../composables/useIdentity";
@@ -39,9 +40,15 @@ const runtime = useRuntimeOptions();
 const permissionMode = ref("");
 const router = useRouter(),
   route = useRoute();
-const routeProjectId = computed(() =>
-  typeof route.params.projectId === "string" ? route.params.projectId : "",
-);
+const directTrial = route.name === "expert-trial";
+const trialExpert = ref<Definition>();
+const primary = computed(() => directTrial ? trialExpert.value : assistant.value);
+const needsAuthorization = ref<string[]>([]);
+const unknownAuthorization = ref<string[]>([]);
+const routeProjectId = computed(() => {
+  const project = directTrial ? route.query.project : route.params.projectId;
+  return typeof project === "string" ? project : "";
+});
 const selectedProjectId = ref("");
 const projectId = computed(
   () =>
@@ -57,8 +64,8 @@ const text = ref(initialPrompt),
   pending = ref(false),
   error = ref(""),
   modelKey = ref("");
-const requestedDefinition =
-  typeof route.query.definition === "string" ? route.query.definition : "";
+const requestedId = directTrial ? route.params.definitionId : route.query.definition;
+const requestedDefinition = typeof requestedId === "string" ? requestedId : "";
 const resolvingDefinition = ref(!!requestedDefinition);
 const definitionUnavailable = ref(false);
 const references = usePreviewReferences(projectId);
@@ -85,7 +92,7 @@ watch(
   routeProjectId,
   (value) => {
     selectedProjectId.value = value;
-    workspaceOpen.value = !!value;
+    workspaceOpen.value = !!value && !directTrial;
     preparedTask = undefined;
     attachments.clear();
     fileRevision.value = 0;
@@ -113,14 +120,14 @@ const homeSearch = ref("");
 const effectiveModelKey = computed(
   () =>
     modelKey.value ||
-    assistant.value?.payload.model_key ||
+    primary.value?.payload.model_key ||
     defaultModelKey.value,
 );
 const defaultPrompts = ["梳理代码结构", "制定工作计划", "找一位专业帮手"];
 const invitations = computed(() => invitedExperts.value.map(expertInvitation));
 const prompts = computed(
   () =>
-    invitedExperts.value[0]?.payload.starter_prompts.slice(0, 3) ??
+    (trialExpert.value || invitedExperts.value[0])?.payload.starter_prompts.slice(0, 3) ??
     defaultPrompts,
 );
 function starter(value: string) {
@@ -137,6 +144,29 @@ onMounted(async () => {
       composer.value?.focusComposer(true);
   });
   try {
+    if (directTrial) {
+      const draft = trialDraft(requestedDefinition, route.query.version, route.query.prompt);
+      if (!draft) throw new Error("专家试用链接无效。");
+      const expert = await manager.definition("agents", requestedDefinition, "private", draft.query.version);
+      if (!isInvitableExpert(expert) || expert.agent_type !== "expert" ||
+          expert.id !== requestedDefinition || expert.resource_view_type !== "private" ||
+          expert.resource_version !== draft.query.version)
+        throw new Error("无法试用选定的个人专家版本。");
+      trialExpert.value = expert;
+      const connectors = new Set(expert.payload.bindings?.filter(
+        (binding) => binding.resource_type === "mcp",
+      ).map((binding) => binding.resource_id));
+      await Promise.all([...connectors].map(async (id) => {
+        try {
+          const resource = await manager.resource("connectors", id);
+          if (resource.auth_type !== "none" && resource.is_authorized === false)
+            needsAuthorization.value.push(resource.display_name);
+        } catch {
+          unknownAuthorization.value.push(id);
+        }
+      }));
+      return;
+    }
     const agents = await manager.definitions("agents");
     definitions.value = agents.items;
     if (requestedDefinition) {
@@ -200,7 +230,7 @@ async function submit() {
     (!text.value.trim() && !references.items.value.length)
   )
     return;
-  const definition = assistant.value;
+  const definition = primary.value;
   if (!definition) {
     error.value = "个人助理尚未就绪，请刷新工作空间。";
     return;
@@ -307,6 +337,11 @@ async function submit() {
         >
           {{ error || runtime.error.value }}
         </div>
+        <p v-if="needsAuthorization.length || unknownAuthorization.length" class="trial-authorization" role="status">
+          <span v-if="needsAuthorization.length">以下连接器需要先授权：{{ needsAuthorization.join("、") }}。</span>
+          <span v-if="unknownAuthorization.length">暂时无法确认以下连接器的授权状态：{{ unknownAuthorization.join("、") }}。</span>
+          <RouterLink to="/connectors">前往连接器广场</RouterLink>
+        </p>
         <TaskComposer
           ref="composer"
           :references="references.items.value"
@@ -327,14 +362,14 @@ async function submit() {
           @update:model-key="modelKey = $event"
           @update:permission-mode="permissionMode = $event"
           :definitions="definitions"
-          can-invite-experts
-          is-personal
-          :selected-label="assistant ? definitionName(assistant) : '个人助理'"
+          :can-invite-experts="!directTrial"
+          :is-personal="!directTrial"
+          :selected-label="primary ? definitionName(primary) : directTrial ? '个人专家' : '个人助理'"
           :pending="pending"
           :disabled="
             runtime.loading.value ||
             !!runtime.error.value ||
-            resolvingDefinition
+            resolvingDefinition || (directTrial && definitionUnavailable)
           "
           :attachments="attachments.files.value"
           @attach="attachments.add"

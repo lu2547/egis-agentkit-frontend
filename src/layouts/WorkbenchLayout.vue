@@ -101,11 +101,11 @@ onUnmounted(() => {
         /></div
     ></Transition>
     <main class="workbench-main">
-      <RouterView v-slot="{ Component }"
+      <RouterView v-slot="{ Component, route }"
         ><Transition name="page" mode="out-in"
           @before-leave="(el) => { (el as HTMLElement).inert = true; }"
           @before-enter="(el) => { (el as HTMLElement).inert = false; }"
-          ><component :is="Component" /></Transition
+          ><component :is="Component" :key="route.name === 'expert-trial' ? route.fullPath : undefined" /></Transition
       ></RouterView>
     </main>
     <GlobalSearch

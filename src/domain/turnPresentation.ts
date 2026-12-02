@@ -5,6 +5,7 @@ import type {
   ToolResultBlock,
 } from "@agentscope-ai/agentscope/message";
 import { marked } from "marked";
+import { expertTrialDestination, trialDraft } from "./expertTrial";
 
 export type ActivityStatus =
   | "pending"
@@ -69,6 +70,7 @@ const toolTitles: Record<string, string> = {
   KnowledgeBaseSearch: "检索知识库",
   Skill: "使用技能",
   CreateSkill: "创建技能",
+  CreatePersonalExpert: "创建个人专家",
   InstallSkillPackage: "安装技能",
   CreateScheduledTask: "创建定时任务",
   RunScheduledTask: "测试运行定时任务",
@@ -255,6 +257,32 @@ function hintText(block: Extract<ContentBlock, { type: "hint" }>) {
   return /<system-reminder(?:\s|>)/i.test(value) ? "" : value;
 }
 
+// A successful tool can be the only source of a trial when the final answer omits its link.
+export function missingExpertTrials(results: Iterable<ToolResultBlock>, answer: string) {
+  const trials = new Map<string, NonNullable<ReturnType<typeof trialDraft>>>();
+  for (const block of results) {
+    if (block.name !== "CreatePersonalExpert" || block.state !== "success")
+      continue;
+    const trial = block.metadata?.expert_trial;
+    if (!trial || typeof trial !== "object" || Array.isArray(trial)) continue;
+    const data = trial as Record<string, unknown>;
+    const draft = trialDraft(
+      data.definition_id,
+      data.resource_version,
+      data.prompt,
+    );
+    if (draft) trials.set(draft.path + ":" + draft.query.version, draft);
+  }
+  if (trials.size) {
+    marked.walkTokens(marked.lexer(answer), (token) => {
+      if (token.type !== "link") return;
+      const draft = expertTrialDestination(token.href);
+      if (draft) trials.delete(draft.path + ":" + draft.query.version);
+    });
+  }
+  return [...trials.values()];
+}
+
 /** Derive an immutable display view; native SDK events and message ordering stay intact. */
 export function presentTurn(
   message: Msg,
@@ -349,5 +377,8 @@ export function presentTurn(
         (b): b is ToolCallBlock =>
           b.type === "tool_call" && b.state === "asking" && !results.has(b.id),
       );
-  return { entries, answer, toolCount, confirmations };
+  return {
+    entries, answer, toolCount, confirmations,
+    expertTrials: missingExpertTrials(results.values(), answer),
+  };
 }

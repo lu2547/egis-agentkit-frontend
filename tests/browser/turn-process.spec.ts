@@ -367,7 +367,7 @@ test("the active Skill activity shows the catalog display name", async ({
   request,
 }) => {
   const alias = "skill-0123456789abcdef0123456789abcdef_0123456789ab";
-  await page.route("**/manager/skills", (route) =>
+  await page.route((url) => url.pathname === "/api/manager/skills", (route) =>
     route.fulfill({
       json: { items: [{ runtime_name: alias, display_name: "ppt-master" }] },
     }),

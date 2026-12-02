@@ -30,6 +30,12 @@ export const router = createRouter({
           component: () => import("./views/ExpertCatalogView.vue"),
         },
         {
+          path: "experts/try/:definitionId([0-9a-f]{32})",
+          name: "expert-trial",
+          sensitive: true,
+          component: () => import("./views/HomeView.vue"),
+        },
+        {
           path: "experts/new",
           component: () => import("./views/ExpertEditView.vue"),
         },
@@ -82,7 +88,13 @@ export const router = createRouter({
   ],
 });
 
-router.beforeEach((to) => {
+router.beforeEach((to, from) => {
+  if (to.name === "expert-trial" && !to.query.project && from.params.sessionId) {
+    const project = useIdentity().tasks.value.find(
+      (task) => task.session_id === from.params.sessionId,
+    )?.project_id;
+    if (project) return { path: to.path, query: { ...to.query, project } };
+  }
   if (to.name === "expert-catalog" && to.query.tab === "team") {
     return { ...expertCatalog, replace: true };
   }

@@ -110,3 +110,13 @@
   letter-spacing: -0.6px;
   line-height: 1.45;
 }
+
+.trial-authorization {
+  margin: 12px 0;
+  font-size: 14px;
+  color: var(--text);
+}
+.trial-authorization a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

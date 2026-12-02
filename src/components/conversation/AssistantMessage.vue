@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { presentTurn } from "../../domain/turnPresentation";
 import type { Msg, ToolCallBlock } from "@agentscope-ai/agentscope/message";
+import ExpertTrialLinks from "./ExpertTrialLinks.vue";
 import MarkdownContent from "./MarkdownContent.vue";
 import TurnProcess from "./TurnProcess.vue";
 import ReplyActions from "./ReplyActions.vue";
@@ -77,6 +78,7 @@ const replyError = computed(() =>
         @file="$emit('file', $event)"
         @annotation="$emit('annotation', $event)"
       />
+      <ExpertTrialLinks :trials="presentation.expertTrials" />
       <div
         v-if="finalSegment !== false && message.finished_at && presentation.answer && annotations?.length"
         class="annotation-answer-links"

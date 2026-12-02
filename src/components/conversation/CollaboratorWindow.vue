@@ -3,8 +3,9 @@ import { ChevronDown, ChevronUp, LoaderCircle, X } from "lucide-vue-next";
 import { computed, ref, useId, watch } from "vue";
 import { errorText } from "../../api/http";
 import { runtime } from "../../api/runtime";
-import { toolTitle } from "../../domain/turnPresentation";
+import { missingExpertTrials, toolTitle } from "../../domain/turnPresentation";
 import type { CollaboratorProgress } from "../../types/api";
+import ExpertTrialLinks from "./ExpertTrialLinks.vue";
 import MarkdownContent from "./MarkdownContent.vue";
 
 const props = defineProps<{
@@ -33,6 +34,7 @@ const hasRunningTool = computed(() =>
 );
 const minimized = computed(() => props.minimized);
 const answer = ref("");
+const expertTrials = ref<ReturnType<typeof missingExpertTrials>>([]);
 const readError = ref("");
 const id = useId();
 
@@ -40,6 +42,7 @@ watch(
   [() => props.progress.reply_id, terminal, minimized],
   async ([replyId, finished, collapsed], _, onCleanup) => {
     answer.value = "";
+    expertTrials.value = [];
     readError.value = "";
     if (!replyId || !finished || collapsed) return;
     const controller = new AbortController();
@@ -59,6 +62,10 @@ watch(
           answer.value = reply.content
             .flatMap((block) => (block.type === "text" ? [block.text] : []))
             .join("\n\n");
+          expertTrials.value = missingExpertTrials(
+            reply.content.filter((block) => block.type === "tool_result"),
+            answer.value,
+          );
           return;
         }
       }
@@ -147,6 +154,7 @@ watch(
         :text="answer"
         @file="$emit('file', $event)"
       />
+      <ExpertTrialLinks :trials="expertTrials" />
       <p v-if="readError" role="alert">{{ readError }}</p>
     </div>
   </section>

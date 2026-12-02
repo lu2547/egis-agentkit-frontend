@@ -50,6 +50,20 @@ const message = (content: ContentBlock[], finished = true): Msg => ({
   finished_at: finished ? stamp : null,
 });
 describe("native reply presentation", () => {
+  it("only offers a trial from a successfully created personal expert", () => {
+    const creation = {
+      ...result("expert"),
+      name: "CreatePersonalExpert",
+      metadata: { expert_trial: {
+        definition_id: "0123456789abcdef0123456789abcdef", resource_version: "1", prompt: "整理周报",
+      } },
+    };
+    expect(presentTurn(message([creation])).expertTrials).toHaveLength(1);
+    for (const state of ["running", "denied", "error", "interrupted"] as const) {
+      expect(presentTurn(message([{ ...creation, state }])).expertTrials).toEqual([]);
+    }
+    expect(presentTurn(message([{ ...creation, name: "Read" }])).expertTrials).toEqual([]);
+  });
   it("shows a skill's readable name while its native call is still running", () => {
     const alias = "skill-0123456789abcdef0123456789abcdef_0123456789ab";
     const skillCall = {

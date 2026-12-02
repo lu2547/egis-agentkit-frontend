@@ -80,7 +80,12 @@ const statusIcon = computed(
         </template>
         <template v-else-if="activity.output">
           <h5>执行结果</h5>
-          <pre>{{ activity.output }}</pre>
+          <MarkdownContent
+            v-if="activity.rawName === 'CreatePersonalExpert' && activity.status === 'success'"
+            :text="activity.output"
+            @file="$emit('file', $event)"
+          />
+          <pre v-else>{{ activity.output }}</pre>
         </template>
         <p
           v-else-if="!activity.knowledgeSearch?.references.length"
