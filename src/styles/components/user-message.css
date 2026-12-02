@@ -24,14 +24,6 @@
   padding-top: 5px;
   color: var(--muted);
   font-size: 12px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease;
-}
-.user-message:hover .user-message-actions,
-.user-message:focus-within .user-message-actions {
-  opacity: 1;
-  pointer-events: auto;
 }
 .user-message-actions button {
   display: grid;
@@ -99,12 +91,6 @@
   border-color: var(--text);
   background: var(--text);
   color: var(--bg);
-}
-@media (hover: none) {
-  .user-message-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 .user-message p {
   white-space: pre-wrap;

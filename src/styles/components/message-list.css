@@ -11,6 +11,17 @@
 
 .older { text-align: center; margin: 5px 0 20px; }
 .message-entry { scroll-margin: 24px; }
+@media (hover: hover) {
+  .message-entry :deep(.message-actions) {
+    transition: opacity 120ms ease;
+  }
+  /* Preparing and collaborator entries can follow the last actual message. */
+  .message-entry:has(~ [data-message-id]):not(:hover, :focus-within)
+    :deep(.message-actions:not(:has([aria-expanded="true"]))) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .collaborator-work-log { margin: 4px 0 8px; }
 
 .message-entry.search-match { outline: 2px solid color-mix(in srgb, var(--accent), transparent 70%); outline-offset: 9px; border-radius: 8px; }

@@ -106,7 +106,7 @@ async function branch() {
 }
 </script>
 <template>
-  <div class="reply-actions" aria-label="回复操作">
+  <div class="message-actions reply-actions" aria-label="回复操作">
     <button
       type="button"
       title="复制回答"

@@ -157,7 +157,7 @@ defineEmits<{
         >
       </template>
     </div>
-    <div v-if="!editing" class="user-message-actions">
+    <div v-if="!editing" class="message-actions user-message-actions">
       <time :datetime="message.created_at">{{ timestamp }}</time>
       <button
         type="button"
