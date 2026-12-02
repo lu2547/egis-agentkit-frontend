@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Bot, ChevronRight, LoaderCircle } from "lucide-vue-next";
 import { computed } from "vue";
+import { useReplyArtifacts } from "../../composables/useReplyArtifacts";
+import ArtifactList from "../workspace/ArtifactList.vue";
 import type { CollaboratorProgress } from "../../types/api";
 
 const props = defineProps<{
@@ -8,7 +10,19 @@ const props = defineProps<{
   stage: "started" | "finished";
   expanded?: boolean;
 }>();
-defineEmits<{ open: [workerId: string] }>();
+defineEmits<{
+  open: [workerId: string];
+  file: [path: string];
+  "view-artifacts": [];
+}>();
+const artifacts = useReplyArtifacts(
+  computed(() =>
+    props.stage === "finished" && props.progress.reply_id
+      ? props.progress.worker_session_id
+      : "",
+  ),
+  computed(() => props.progress.reply_id ?? ""),
+);
 const active = computed(
   () =>
     props.stage === "started" &&
@@ -47,6 +61,12 @@ const labels: Record<CollaboratorProgress["status"], string> = {
     />
     <ChevronRight class="work-chevron" :size="13" aria-hidden="true" />
   </button>
+  <ArtifactList
+    v-if="progress.reply_id && artifacts[progress.reply_id]?.length"
+    :files="artifacts[progress.reply_id]"
+    @open="$emit('file', 'artifacts/' + $event)"
+    @view-all="$emit('view-artifacts')"
+  />
 </template>
 
 <style scoped>

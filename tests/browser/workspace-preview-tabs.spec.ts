@@ -316,3 +316,57 @@ test("refreshing unchanged content preserves image selections and notes", async 
   await expect(image).toHaveAttribute("src", source!);
   await expect(panel.getByLabel("区域 1 备注")).toHaveValue("保留我的批注");
 });
+
+test("an expert's finished entry links the files from that exact reply", async ({
+  page,
+  request,
+}) => {
+  const files = ["交付.pdf", "之前的报告.pdf"].map((name, index) => ({
+    name,
+    path: name,
+    area: "artifacts",
+    size: 12,
+    is_directory: false,
+    reply_id: index ? "another-reply" : "expert-reply",
+  }));
+  await page.route("**/manager/tasks/ppt-worker/artifacts", (r) =>
+    r.fulfill({ json: { items: files } }),
+  );
+  await page.goto("/tasks/s1");
+  await page
+    .locator(".composer textarea")
+    .fill("长任务：邀请 PPT 专家修改文件");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "停止生成", exact: true }),
+  ).toBeVisible();
+  const sent = await request.post(api + "/__test/events", {
+    data: {
+      session_id: "s1",
+      events: [
+        {
+          type: "CUSTOM",
+          name: "collaborator_progress",
+          value: {
+            worker_session_id: "ppt-worker",
+            worker_agent_id: "ppt",
+            display_name: "PPT 专家",
+            reply_id: "expert-reply",
+            revision: 2,
+            status: "completed",
+            activities: [],
+            started_at: new Date().toISOString(),
+            finished_at: new Date().toISOString(),
+          },
+        },
+      ],
+    },
+  });
+  expect(sent.ok()).toBe(true);
+  const entry = page
+    .locator(".collaborator-work-log")
+    .filter({ hasText: "PPT 专家已完成" });
+  await expect(entry).toBeVisible();
+  await expect(entry.locator(".artifact-card")).toHaveCount(1);
+  await expect(entry.locator(".artifact-card")).toHaveText(/交付.pdf/);
+});

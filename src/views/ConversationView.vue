@@ -24,8 +24,7 @@ import { useConversation } from "../composables/useConversation";
 import { useIdentity } from "../composables/useIdentity";
 import { useAttachments } from "../composables/useAttachments";
 import { ApiError, errorText } from "../api/http";
-import type { ReplyArtifact } from "../types/api";
-import { groupReplyArtifacts } from "../domain/replyArtifacts";
+import { useReplyArtifacts } from "../composables/useReplyArtifacts";
 import { peekDraft, takeDraft } from "../composables/usePendingDraft";
 import TaskComposer from "../components/composer/TaskComposer.vue";
 import SteeringQueue from "../components/composer/SteeringQueue.vue";
@@ -535,7 +534,7 @@ function showArtifacts() {
 }
 function openFile(path: string, area = "artifacts") {
   workspaceOpen.value = true;
-  setTimeout(() => workspace.value?.openFile(path, area), 0);
+  void nextTick(() => workspace.value?.openFile(path, area));
 }
 const searchQuery = ref("");
 const matchIndex = ref(0);
@@ -607,28 +606,10 @@ watch(
 const workspaceRevision = computed(
   () => `${fileRevision.value}-${workspaceCompletion.value}`,
 );
-const replyArtifacts = ref<ReplyArtifact[]>([]);
-let artifactController: AbortController | null = null;
-onScopeDispose(() => artifactController?.abort());
-watch(
-  [sid, workspaceRevision],
-  async ([sessionId], previous) => {
-    artifactController?.abort();
-    if (previous?.[0] !== sessionId) replyArtifacts.value = [];
-    if (!sessionId) return;
-    artifactController = new AbortController();
-    const signal = artifactController.signal;
-    try {
-      const result = await manager.sessionArtifacts(sessionId, signal);
-      if (!signal.aborted) replyArtifacts.value = result.items;
-    } catch {
-      if (!signal.aborted) replyArtifacts.value = [];
-    }
-  },
-  { immediate: true },
-);
-const artifactsByReply = computed(() =>
-  groupReplyArtifacts(replyArtifacts.value),
+// Each completed reply already has a committed manifest, even while another expert runs.
+const artifactsByReply = useReplyArtifacts(
+  sid,
+  computed(() => `${fileRevision.value}-${conversation.replyCompletion.value}`),
 );
 const sourcesByReply = computed(() => new Map(
   conversation.state.value.messages
@@ -767,6 +748,7 @@ async function openSources(replyId: string) {
           :confirm="conversation.confirm"
           @older="conversation.older"
           @file="openFile($event, 'work')"
+          @view-artifacts="showArtifacts"
           @reference="openReference"
           @annotation="annotationLayer?.focusAnnotation($event)"
         >
@@ -774,7 +756,7 @@ async function openSources(replyId: string) {
             <ArtifactList
               v-if="artifactsByReply[message.id]?.length"
               :files="artifactsByReply[message.id] || []"
-              @open="openFile"
+              @open="openFile('artifacts/' + $event)"
               @view-all="showArtifacts"
             />
             <button

@@ -395,3 +395,107 @@ test("Delete inside a note edits text without removing its rectangle", async ({
   await expect(page.locator(".selection-region")).toHaveCount(1);
   await expect(page.getByLabel("区域 1 备注")).toHaveValue("调整这里");
 });
+
+test("a completed PPT edit opens the delivered deck from the reply while the source stays open", async ({
+  page,
+  request,
+}) => {
+  let replyId = "";
+  const filename = "修改版.pptx";
+  const path = "work/" + filename; // A legitimate subdirectory within artifacts.
+  await page.route("**/manager/tasks/s1/artifacts", (route) =>
+    route.fulfill({
+      json: {
+        items: replyId
+          ? [
+              {
+                reply_id: replyId,
+                area: "artifacts",
+                path,
+                name: filename,
+                size: 120,
+                is_directory: false,
+              },
+            ]
+          : [],
+      },
+    }),
+  );
+  await openPreview(
+    page,
+    "原稿.pptx",
+    readFileSync("tests/fixtures/preview.pptx"),
+    "application/octet-stream",
+  );
+  await expect(page.locator(".pdf-pages")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await draw(page);
+  await page.getByRole("button", { name: "加入对话", exact: true }).click();
+  await page
+    .locator(".composer textarea")
+    .fill("长任务：修改这个框，交付更新的 PPT");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "停止生成", exact: true }),
+  ).toBeVisible();
+  replyId =
+    (await page
+      .locator(".message-entry")
+      .filter({ has: page.locator(".assistant-message") })
+      .last()
+      .getAttribute("data-message-id")) || "";
+  expect(replyId).toBeTruthy();
+  await request.post("http://127.0.0.1:38194/__test/events", {
+    data: {
+      session_id: "s1",
+      events: [
+        {
+          type: "CUSTOM",
+          name: "collaborator_progress",
+          value: {
+            worker_session_id: "other-worker",
+            worker_agent_id: "other",
+            display_name: "校对专家",
+            revision: 1,
+            status: "running",
+            activities: [],
+            started_at: new Date().toISOString(),
+          },
+        },
+        { type: "TEXT_BLOCK_START", block_id: "done" },
+        {
+          type: "TEXT_BLOCK_DELTA",
+          block_id: "done",
+          delta: "已修改演示文稿。",
+        },
+        { type: "TEXT_BLOCK_END", block_id: "done" },
+        { type: "REPLY_END", finished_reason: "completed" },
+      ],
+    },
+  });
+  await expect(page.getByText("主助理已结束，1 位专家仍在处理")).toBeVisible();
+  const delivery = page
+    .locator(".message-entry .artifact-card")
+    .filter({ hasText: filename });
+  await expect(delivery).toBeVisible();
+  const opened = page.waitForRequest(
+    (r) => {
+      const url = new URL(r.url());
+      return (
+        url.pathname.endsWith("/preview") &&
+        url.searchParams.get("area") === "artifacts" &&
+        url.searchParams.get("path") === path
+      );
+    },
+    { timeout: 5000 },
+  );
+  await Promise.all([opened, delivery.click()]);
+  await expect(
+    page.getByRole("tab", { name: filename, exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("tab", { name: "原稿.pptx", exact: true }),
+  ).toBeVisible();
+});

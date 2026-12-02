@@ -46,6 +46,7 @@ const emit = defineEmits<{
   annotation: [value: TextAnnotation];
   branched: [task: import("../../types/api").Task];
   collaborator: [workerId: string];
+  "view-artifacts": [];
 }>();
 const viewport = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
@@ -172,6 +173,8 @@ watch(
             :stage="item.stage"
             :expanded="expandedWorkers?.has(item.progress.worker_session_id)"
             @open="$emit('collaborator', $event)"
+            @file="$emit('file', $event)"
+            @view-artifacts="$emit('view-artifacts')"
           />
           <template v-else>
             <UserMessage
