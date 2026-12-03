@@ -140,7 +140,7 @@ export function newSchedule(): ScheduleForm {
     project_id: "",
     model_key: null,
     enabled: true,
-    permission_mode: "dont_ask",
+    permission_mode: "bypass",
     timezone: scheduleTimezone,
     files: [],
     rule: defaultRule("daily"),

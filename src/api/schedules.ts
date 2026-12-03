@@ -18,7 +18,7 @@ export interface ScheduleForm {
   description: string;
   project_id: string;
   model_key?: string | null;
-  permission_mode: "dont_ask" | "explore";
+  permission_mode: "bypass" | "dont_ask" | "explore";
   timezone: string;
   enabled: boolean;
   stateful?: boolean;

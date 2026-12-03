@@ -175,7 +175,7 @@ test("weekly template opens the editable schedule form and saves the chosen time
       name: "项目进度周报",
       description: instruction,
       project_id: "project-1",
-      permission_mode: "dont_ask",
+      permission_mode: "bypass",
       timezone: "Asia/Shanghai",
       rule: { kind: "weekly", time: "18:00", weekdays: [4] },
     });
@@ -206,6 +206,9 @@ test("weekly template opens the editable schedule form and saves the chosen time
   await page.getByRole("button", { name: /每周项目周报/ }).click();
 
   const editor = page.getByRole("dialog", { name: "新建定时任务" });
+  await expect(editor.getByRole("combobox", { name: "权限" })).toHaveText(
+    "完全访问",
+  );
   await expect(editor.getByLabel("执行内容")).toHaveValue(instruction);
   await expect(editor.getByRole("combobox", { name: "重复方式" })).toHaveText(
     "每周",

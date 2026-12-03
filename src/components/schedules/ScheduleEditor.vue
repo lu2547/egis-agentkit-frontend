@@ -37,7 +37,6 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; save: [form: ScheduleForm] }>();
 const { projects, models, defaultModelKey } = useIdentity();
 const runtime = useRuntimeOptions();
-void runtime.load();
 const form = ref<ScheduleForm>({
   ...props.initial,
   rule: {
@@ -67,6 +66,19 @@ const currentProjectMissing = computed(
     form.value.project_id &&
     !projects.value.some((project) => project.id === form.value.project_id),
 );
+const canBypass = computed(() =>
+  runtime.options.value.some((option) => option.value === "bypass"),
+);
+void runtime.load().then(() => {
+  if (
+    !props.editing &&
+    !runtime.error.value &&
+    !canBypass.value &&
+    form.value.permission_mode === "bypass"
+  ) {
+    form.value.permission_mode = "dont_ask";
+  }
+});
 const canExplore = computed(() =>
   runtime.options.value.some((option) => option.value === "explore"),
 );
@@ -102,6 +114,9 @@ const projectOptions = computed(() => [
   })),
 ]);
 const permissionOptions = computed(() => [
+  ...(canBypass.value || form.value.permission_mode === "bypass"
+    ? [{ value: "bypass", label: "完全访问" } as const]
+    : []),
   { value: "dont_ask", label: "无人值守" } as const,
   ...(canExplore.value || form.value.permission_mode === "explore"
     ? [{ value: "explore", label: "只读探索" } as const]
@@ -393,7 +408,10 @@ function save() {
             />
           </div>
         </div>
-        <p class="schedule-help">
+        <p v-if="form.permission_mode === 'bypass'" class="schedule-help">
+          定时任务可在项目沙箱内直接执行命令和脚本。
+        </p>
+        <p v-else class="schedule-help">
           后台执行时，需要人工确认的工具调用会被拒绝。
         </p>
         <div class="schedule-form-row schedule-editor-rule">
