@@ -1,6 +1,6 @@
 import { ref } from "vue";
 import { manager } from "../api/manager";
-import { errorText } from "../api/http";
+import { chatErrorText as errorText } from "../domain/chatErrors";
 import type { PermissionModeOption, RuntimeOptions } from "../types/api";
 
 export function useRuntimeOptions() {

@@ -55,7 +55,8 @@ test("server idle state recovers a missing terminal event without spinning forev
   });
   await page.route("**/api/sessions/s1/messages?*", async (route) => {
     const data = await (await route.fetch()).json();
-    if (failed)
+    if (failed) {
+      data.is_running = false;
       data.messages.push({
         id: replyId,
         role: "assistant",
@@ -64,6 +65,7 @@ test("server idle state recovers a missing terminal event without spinning forev
         metadata: {},
         created_at: new Date().toISOString(),
       });
+    }
     await route.fulfill({ json: data });
   });
   await page.goto("/tasks/s1");
@@ -81,4 +83,68 @@ test("server idle state recovers a missing terminal event without spinning forev
   await expect(
     page.getByRole("button", { name: "发送消息", exact: true }),
   ).toBeEnabled();
+});
+
+test("localizes an upstream failure and offers recovery on its card", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/tasks/s1");
+  await page.locator(".composer textarea").fill("长任务：网络错误");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.locator(".running-dot")).toBeVisible();
+  await request.post("http://127.0.0.1:38194/__test/events", {
+    data: {
+      session_id: "s1",
+      events: [
+        {
+          type: "REPLY_END",
+          finished_reason: "error",
+          error: {
+            type: "connection",
+            message: "Could not reach the model service — timeout.",
+          },
+        },
+      ],
+    },
+  });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("连接");
+  await expect(alert).not.toContainText("timeout");
+  const submitted = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/api/chat/") && !!req.postDataJSON()?.retry_reply_id,
+  );
+  await alert.getByRole("button", { name: "重试" }).click();
+  const body = (await submitted).postDataJSON();
+  expect(body.replace_message_id).toBeUndefined();
+  expect(body.retry_reply_id).toBeTruthy();
+  expect(body.input.content[0].text).toContain("已经执行的工具操作不要重复");
+  await expect(
+    page.getByText("长任务：网络错误", { exact: true }),
+  ).toBeVisible();
+});
+
+test("shows a tool-loop stop reason on the reply itself", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/tasks/s1");
+  await page.locator(".composer textarea").fill("长任务：工具的停止原因");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.locator(".running-dot")).toBeVisible();
+  const message = "工具 Bash 连续返回相同结果（10 次），已停止本轮回复。";
+  await request.post("http://127.0.0.1:38194/__test/events", {
+    data: {
+      session_id: "s1",
+      events: [
+        {
+          type: "REPLY_END",
+          finished_reason: "error",
+          error: { type: "internal", message },
+        },
+      ],
+    },
+  });
+  await expect(page.getByRole("alert")).toContainText(message);
 });

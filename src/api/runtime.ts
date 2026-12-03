@@ -104,12 +104,14 @@ export const runtime = {
     input: Msg | Msg[] | UserConfirmResultEvent | null,
     signal?: AbortSignal,
     replaceMessageId?: string,
+    retryReplyId?: string,
   ) =>
     http<ChatTrigger>("/chat/", {
       ...json("POST", {
         agent_id: agentId,
         session_id: sid,
         input,
+        ...(retryReplyId ? { retry_reply_id: retryReplyId } : {}),
         ...(replaceMessageId ? { replace_message_id: replaceMessageId } : {}),
       }),
       signal,

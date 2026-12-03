@@ -28,6 +28,7 @@ const props = defineProps<{
   branchDisabled?: boolean;
   editDisabled?: boolean;
   resendError?: string;
+  retryReply?: (replyId: string) => Promise<boolean>;
   resend?: (message: Msg, text: string) => Promise<boolean>;
   replyFeedback?: Record<string, import("../../types/api").ReplyFeedbackState>;
   loading: boolean;
@@ -57,6 +58,13 @@ const { sticky, onScroll, follow, scrollToBottom } = useScrollFollower(
   viewport,
   content,
 );
+const recoverableReply = computed(() => {
+  const latest = props.messages.at(-1);
+  if (!props.retryReply || latest?.role !== "assistant" || !(latest.error || latest.finished_reason === "error"))
+    return null;
+  const performedTools = latest.content.some(block => block.type === "tool_call" || block.type === "tool_result");
+  return { id: latest.id, label: performedTools ? "继续处理" : "重试" };
+});
 const calledSkills = computed(() => [...new Set(props.messages.flatMap((message) =>
   message.content.flatMap((block) => {
     if (block.type !== "tool_call" || block.name !== "Skill") return [];
@@ -189,6 +197,9 @@ watch(
               v-else-if="item.message.role === 'assistant'"
               :message="item.message"
               :final-segment="item.final"
+              :recovery-label="recoverableReply?.id === item.message.id ? recoverableReply.label : undefined"
+              :recovery-disabled="editDisabled"
+              @recover="retryReply?.($event)"
               :skill-names="skillNames"
               :confirm="confirm"
               :session-id="sessionId"

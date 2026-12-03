@@ -24,7 +24,7 @@ import {
 } from "../domain/userMessageEditing";
 import { runtime } from "../api/runtime";
 import { manager } from "../api/manager";
-import { errorText } from "../api/http";
+import { chatErrorText as errorText } from "../domain/chatErrors";
 import { useChatStream } from "./useChatStream";
 import { useIdentity } from "./useIdentity";
 import type {
@@ -240,7 +240,7 @@ export function useConversation() {
             collaboratorProgress.value = new Map();
             error.value = "";
           } else if (["chat_input_failed", "chat_input_steer_failed"].includes(event.name)) {
-            error.value = typeof event.value.message === "string" ? event.value.message : "队列消息处理失败，请重试";
+            error.value = errorText(new Error(typeof event.value.message === "string" ? event.value.message : "队列消息处理失败，请重试"));
           } else if (event.name === "collaborator_progress") {
             mergeCollaboratorProgress([event.value as unknown as CollaboratorProgress]);
           } else if (event.name === "collaborator_progress_removed") {
@@ -394,7 +394,7 @@ export function useConversation() {
   ) {
     return sendMessage(createAnnotatedMessage(text, references, annotations));
   }
-  async function sendMessage(message: Msg) {
+  async function sendMessage(message: Msg, retryReplyId?: string) {
     if (
       !task.value ||
       !lease ||
@@ -422,6 +422,8 @@ export function useConversation() {
         selected.agent_id,
         message,
         current.signal,
+        undefined,
+        retryReplyId,
       );
       return true;
     } catch (e) {
@@ -442,6 +444,16 @@ export function useConversation() {
     } finally {
       if (scope.owns(current)) submitting.value = false;
     }
+  }
+  async function retryReply(replyId: string) {
+    const reply = state.value.messages.at(-1);
+    if (!reply || reply.id !== replyId || reply.role !== "assistant" ||
+        !(reply.error || reply.finished_reason === "error") || loading.value ||
+        [...collaboratorProgress.value.values()].some((entry) => ["running", "waiting", "queued"].includes(entry.status)))
+      return false;
+    // Keep the entire turn, its attachments and tool results as model context.
+    const followup = createAnnotatedMessage("请根据上一轮已有的记录继续完成请求。已经执行的工具操作不要重复。", [], []);
+    return sendMessage(followup, replyId);
   }
   async function resend(message: Msg, text: string): Promise<boolean> {
     const current = lease,
@@ -608,6 +620,7 @@ export function useConversation() {
     send,
     sendMessage,
     resend,
+    retryReply,
     stop,
     confirm,
     older,

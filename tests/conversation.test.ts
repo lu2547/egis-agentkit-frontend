@@ -528,7 +528,7 @@ it("restores the original conversation when replacement is rejected", async () =
   expect(await chat.resend(selected, "edited")).toBe(false);
   expect(chat.state.value.messages).toEqual([selected, later]);
   expect(chat.state.value.phase).toBe("idle");
-  expect(chat.error.value).toBe("busy");
+  expect(chat.error.value).toContain("连接");
 });
 
 it.each(["streaming", "waiting", "interrupting"] as const)(
@@ -1012,7 +1012,7 @@ it("retains a conflicting remote rewrite when the local resend is rejected", asy
   expect(chat.state.value.messages[0].content[0]).toMatchObject({
     text: "remote prompt",
   });
-  expect(chat.error.value).toBe("another tab started this turn");
+  expect(chat.error.value).toContain("连接");
 });
 
 it("preserves a real expert terminal status against later progress for the same reply", async () => {
@@ -1050,4 +1050,29 @@ it("preserves a real expert terminal status against later progress for the same 
     }),
   );
   expect(chat.collaboratorProgress.value.get("worker")?.status).toBe("running");
+});
+
+it("recovers a missing reply end without inventing a failed tool", async () => {
+  await chat.open("s1");
+  await chat.send("执行任务");
+  receive(event(EventType.REPLY_START, { name: "Egis", role: "assistant" }));
+  mocks.history.mockResolvedValueOnce({ messages: structuredClone(chat.state.value.messages), is_running: false, has_more: false, event_cursor: "ended" });
+  await chat.refreshRunState();
+  expect(chat.state.value.messages.at(-1)?.finished_reason).not.toBe("error");
+});
+
+it("continues a failed reply once without rewriting or replaying the user input", async () => {
+  await chat.open("s1");
+  await chat.send("原始任务");
+  receive(event(EventType.REPLY_START, { name: "Egis", role: "assistant" }));
+  receive(event(EventType.REPLY_END, {finished_reason:"error", error:{type:"connection",message:"provider timeout"}}));
+  const before = mocks.trigger.mock.calls.length;
+  expect(typeof chat.retryReply).toBe("function");
+  const submissions = await Promise.all([chat.retryReply("reply"), chat.retryReply("reply")]);
+  expect(submissions.filter(Boolean)).toHaveLength(1);
+  expect(mocks.trigger.mock.calls).toHaveLength(before+1);
+  const args = mocks.trigger.mock.calls.at(-1)!;
+  expect(args[4]).toBeUndefined();
+  expect(args[5]).toBe("reply");
+  expect(chat.state.value.messages.some((message) => message.id === "reply")).toBe(true);
 });

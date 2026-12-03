@@ -4,7 +4,7 @@ import type { Msg } from "@agentscope-ai/agentscope/message";
 import type { AgentEvent } from "@agentscope-ai/agentscope/event";
 import { STEERING_SOURCE, withSteeringState } from "../domain/steering";
 import { runtime, type ChatQueueItem, type ChatQueue } from "../api/runtime";
-import { errorText } from "../api/http";
+import { chatErrorText as errorText } from "../domain/chatErrors";
 import {
   createAnnotatedMessage,
   getTextAnnotations,

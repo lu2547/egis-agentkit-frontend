@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { replyErrorText } from "../../domain/chatErrors";
 import { presentTurn } from "../../domain/turnPresentation";
 import type { Msg, ToolCallBlock } from "@agentscope-ai/agentscope/message";
 import ExpertTrialLinks from "./ExpertTrialLinks.vue";
@@ -20,6 +21,8 @@ const props = defineProps<{
   annotations?: TextAnnotation[];
   sessionId?: string;
   branchDisabled?: boolean;
+  recoveryLabel?: string;
+  recoveryDisabled?: boolean;
   feedback?: ReplyFeedbackState;
   confirm: (
     replyId: string,
@@ -29,6 +32,7 @@ const props = defineProps<{
   ) => Promise<void>;
 }>();
 defineEmits<{
+  recover: [replyId: string];
   file: [path: string];
   annotation: [value: TextAnnotation];
   branched: [task: Task];
@@ -36,11 +40,7 @@ defineEmits<{
 const presentation = computed(() =>
   props.message ? presentTurn(props.message, props.skillNames) : undefined,
 );
-const replyError = computed(() =>
-  props.message?.error?.message === "The reply failed with an unknown error."
-    ? "本次处理意外中断。请展开过程查看执行记录后重试。"
-    : props.message?.error?.message,
-);
+const replyError = computed(() => replyErrorText(props.message?.error || (props.message?.finished_reason === "error" ? {} : null)));
 </script>
 <template>
   <article class="assistant-message">
@@ -99,8 +99,11 @@ const replyError = computed(() =>
       <p v-if="message.finished_reason === 'interrupted'" class="finish-note">
         已停止生成
       </p>
-      <div v-if="message.error" class="error" role="alert">
+      <div v-if="replyError" class="error" role="alert">
         {{ replyError }}
+        <button v-if="finalSegment !== false && recoveryLabel" type="button" :disabled="recoveryDisabled" @click="$emit('recover', message.id)">
+          {{ recoveryLabel }}
+        </button>
       </div>
       <p
         v-if="message.finished_reason === 'exceed_max_iters'"

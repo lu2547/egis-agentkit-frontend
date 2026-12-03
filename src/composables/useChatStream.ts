@@ -1,7 +1,8 @@
 import { ref } from "vue";
 import type { AgentEvent } from "@agentscope-ai/agentscope/event";
 import { runtime } from "../api/runtime";
-import { ApiError, errorText } from "../api/http";
+import { ApiError } from "../api/http";
+import { chatErrorText as errorText } from "../domain/chatErrors";
 /** One transport owner; reconnects from the history checkpoint, leaving native reduction to its caller. */
 export function useChatStream() {
   const connection = ref<"connecting" | "connected" | "retrying" | "failed">(

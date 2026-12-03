@@ -23,7 +23,8 @@ import { useRuntimeOptions } from "../composables/useRuntimeOptions";
 import { useConversation } from "../composables/useConversation";
 import { useIdentity } from "../composables/useIdentity";
 import { useAttachments } from "../composables/useAttachments";
-import { ApiError, errorText } from "../api/http";
+import { ApiError } from "../api/http";
+import { chatErrorText as errorText } from "../domain/chatErrors";
 import { useReplyArtifacts } from "../composables/useReplyArtifacts";
 import { peekDraft, takeDraft } from "../composables/usePendingDraft";
 import TaskComposer from "../components/composer/TaskComposer.vue";
@@ -712,6 +713,7 @@ async function openSources(replyId: string) {
           :reply-id="typeof route.query.reply_id === 'string' ? route.query.reply_id : undefined"
           :session-id="sid"
           :resend="conversation.resend"
+          :retry-reply="conversation.retryReply"
           :resend-error="conversation.error.value"
           :edit-disabled="
             conversation.loading.value ||

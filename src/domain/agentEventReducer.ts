@@ -66,14 +66,14 @@ export class ConversationEvents {
       return {
         ...message,
         finished_at: new Date().toISOString(),
-        finished_reason: message.finished_reason || ReplyFinishedReason.ERROR,
+        finished_reason: message.finished_reason || (message.error ? ReplyFinishedReason.ERROR : null),
         error:
           message.error ||
           (message.finished_reason
             ? null
             : {
                 type: ErrorType.CONNECTION,
-                message: "本次处理已中断，请重新发送。",
+                message: "本次处理已中断，未收到最终状态。请查看已有进度后继续处理。",
               }),
       };
     });
