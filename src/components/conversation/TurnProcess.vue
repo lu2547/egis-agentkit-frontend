@@ -16,16 +16,25 @@ defineEmits<{ file: [path: string] }>();
 const now = ref(Date.now()),
   opened = ref(false);
 const bodyId = useId();
-const latestActivity = computed(() =>
-  props.entries
+const latestActivity = computed(() => {
+  const activities = props.entries
     .flatMap((entry) => (entry.type === "activities" ? entry.items : []))
-    .at(-1),
-);
+    .reverse();
+  return (
+    activities.find(({ status }) =>
+      ["waiting", "running", "pending"].includes(status),
+    ) ?? activities[0]
+  );
+});
 const latestLabel = computed(() => {
   const activity = latestActivity.value;
   if (!activity || activity.kind === "thinking") return "正在思考";
+  const stillRunning =
+    activity.status === "running" &&
+    activity.startedAt &&
+    now.value - Date.parse(activity.startedAt) >= 10_000;
   const title = ["pending", "running"].includes(activity.status)
-    ? `正在${activity.title}`
+    ? `${stillRunning ? "仍在" : "正在"}${activity.title}`
     : `${activity.title} · ${activity.statusLabel}`;
   return `${title}${activity.summary ? ` · ${activity.summary}` : ""}`;
 });

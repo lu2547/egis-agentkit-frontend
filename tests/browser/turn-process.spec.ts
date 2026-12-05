@@ -81,6 +81,34 @@ test.beforeEach(async ({ page, request }) => {
   );
 });
 
+test("a slow parallel search stays visible until the single answer arrives", async ({ page, request }) => {
+  await page.clock.install();
+  await page.goto("/tasks/s1");
+  await page.locator(".composer textarea").fill("长任务：综合检索");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.locator(".process-heading")).toBeVisible();
+  await emit(request, [
+    ...call("slow", "KnowledgeBaseSearch", { query: "缴费规则" }),
+    ...call("fast", "Read", { file_path: "材料.txt" }),
+    { type: "TOOL_RESULT_START", tool_call_id: "slow", tool_call_name: "KnowledgeBaseSearch" },
+    ...done("fast", "Read"),
+  ]);
+  const status = page.locator(".latest-activity");
+  await expect(status).toContainText("正在检索知识库");
+  await page.clock.fastForward(11_000);
+  await expect(status).toContainText("仍在检索知识库");
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+
+  await emit(request, [
+    { type: "TOOL_RESULT_TEXT_DELTA", tool_call_id: "slow", delta: "已查到规则" },
+    { type: "TOOL_RESULT_END", tool_call_id: "slow", state: "success" },
+    ...text("answer", "综合检索完成"),
+    { type: "REPLY_END", finished_reason: "completed" },
+  ]);
+  await expect(status).toHaveCount(0);
+  await expect(page.getByText("综合检索完成", { exact: true })).toHaveCount(1);
+});
+
 test("knowledge search shows native execution states and structured references", async ({
   page,
   request,

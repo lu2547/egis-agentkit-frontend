@@ -24,6 +24,7 @@ export interface ProcessActivity {
   summary: string;
   status: ActivityStatus;
   statusLabel: string;
+  startedAt?: string;
   input: string;
   output: string;
   knowledgeSearch?: KnowledgeSearchResult;
@@ -365,6 +366,7 @@ export function presentTurn(
         title: toolTitle(block.name),
         summary,
         ...toolStatus(message, block, result),
+        startedAt: result?.created_at,
         input: block.name === "Skill" ? summary : formattedInput(block.input),
         output: readableOutput(result),
         knowledgeSearch: knowledgeSearchResult(result),
