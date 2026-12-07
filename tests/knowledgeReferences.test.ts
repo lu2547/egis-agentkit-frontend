@@ -47,6 +47,20 @@ const completed = (content: ContentBlock[], answer = "核对清单[1]。") => ({
   finished_at: "2026-11-23T00:00:01Z",
 });
 
+it("preserves cited internet results from the unified knowledge search", () => {
+  const web = { index: 1, source: "web", title: "公告", snippet: "公告原文", url: "https://example.org/report" };
+  expect(replyKnowledgeReferences(completed([result("search", [web])]))).toEqual([web]);
+});
+
+it("matches a cited web page by URL when titles or link labels are ambiguous", () => {
+  const first = { index: 1, source: "web", title: "公告", snippet: "原文", url: "https://example.org/a" };
+  const second = { ...first, index: 2, url: "https://example.org/b" };
+  for (const label of ["公告", "查看完整公告"]) {
+    const message = completed([result("both", [first, second])], `[${label}](${first.url})`);
+    expect(replyKnowledgeReferences(message)).toEqual([first]);
+  }
+});
+
 it("collects successful knowledge references without changing native message data", () => {
   const other = {
     ...reference,

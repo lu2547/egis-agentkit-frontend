@@ -30,11 +30,13 @@ export interface ProcessActivity {
   knowledgeSearch?: KnowledgeSearchResult;
 }
 
-type KnowledgeSource = "doc" | "wiki";
+export const knowledgeSourceLabels = { doc: "文档", wiki: "Wiki", web: "网页" } as const;
+type KnowledgeSource = keyof typeof knowledgeSourceLabels;
 export interface KnowledgeReference {
   index: number;
   source: KnowledgeSource;
   title: string;
+  url?: string;
   kb?: string;
   snippet: string;
   kb_id?: string;
@@ -68,7 +70,7 @@ const toolTitles: Record<string, string> = {
   PowerShell: "执行命令",
   WebSearch: "搜索网页",
   WebFetch: "读取网页",
-  KnowledgeBaseSearch: "检索知识库",
+  KnowledgeBaseSearch: "搜索知识",
   Skill: "使用技能",
   CreateSkill: "创建技能",
   CreatePersonalExpert: "创建个人专家",
@@ -146,17 +148,18 @@ function knowledgeSearchResult(
   const answers = Array.isArray(data?.answers)
     ? data.answers.filter(
         (answer) =>
-          (answer?.source === "doc" || answer?.source === "wiki") &&
+          answer && Object.hasOwn(knowledgeSourceLabels, answer.source) &&
           typeof answer.answer === "string",
       )
     : [];
   const references = Array.isArray(data?.references)
     ? data.references.filter(
         (ref) =>
-          (ref?.source === "doc" || ref?.source === "wiki") &&
+          ref && Object.hasOwn(knowledgeSourceLabels, ref.source) &&
           Number.isSafeInteger(ref.index) &&
           ref.index > 0 &&
           typeof ref.title === "string" &&
+          (ref.url === undefined || typeof ref.url === "string") &&
           (ref.kb === undefined || typeof ref.kb === "string") &&
           typeof ref.snippet === "string",
       )
@@ -171,8 +174,12 @@ export function replyKnowledgeReferences(message: Msg): KnowledgeReference[] {
   if (!answer.trim()) return [];
   const indices = new Set<number>();
   const titles = new Set<string>();
+  const linkedUrls = new Set<string>();
   marked.walkTokens(marked.lexer(answer), (token) => {
-    if (token.type === "link") titles.add(token.text);
+    if (token.type === "link") {
+      titles.add(token.text);
+      linkedUrls.add(token.href);
+    }
     if (token.type !== "text" || token.tokens?.length) return;
     for (const match of token.text.matchAll(/\[\^?\s*(\d+(?:\s*[,，、]\s*\d+)*)\s*\]|【\s*(\d+(?:\s*[,，、]\s*\d+)*)\s*】/g))
       for (const value of (match[1] || match[2]!).split(/[,，、]/)) indices.add(Number(value.trim()));
@@ -191,7 +198,7 @@ export function replyKnowledgeReferences(message: Msg): KnowledgeReference[] {
       const key = JSON.stringify([
         reference.source,
         reference.kb_id ?? reference.kb,
-        reference.doc_id ?? reference.title,
+        reference.doc_id ?? reference.url ?? reference.title,
         reference.node_id,
         reference.chunk,
         reference.ver,
@@ -210,7 +217,12 @@ export function replyKnowledgeReferences(message: Msg): KnowledgeReference[] {
     // 多次检索可能重用编号；没有唯一关联时不猜测引用的是哪一段。
     if (candidates?.size === 1) cited.add([...candidates][0]!);
   }
-  return [...references].filter(([key, reference]) => cited.has(key) || titles.has(reference.title)).map(([, reference]) => reference);
+  return [...references].filter(([key, reference]) => {
+    if (cited.has(key)) return true;
+    return reference.source === "web" && reference.url
+      ? linkedUrls.has(reference.url)
+      : titles.has(reference.title);
+  }).map(([, reference]) => reference);
 }
 function toolStatus(
   message: Msg,

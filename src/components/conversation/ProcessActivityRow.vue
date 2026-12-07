@@ -11,7 +11,7 @@ import {
   CircleStop,
   CircleHelp,
 } from "lucide-vue-next";
-import type { ProcessActivity } from "../../domain/turnPresentation";
+import { knowledgeSourceLabels, type ProcessActivity } from "../../domain/turnPresentation";
 import MarkdownContent from "./MarkdownContent.vue";
 const props = defineProps<{ activity: ProcessActivity }>();
 defineEmits<{ file: [path: string] }>();
@@ -74,7 +74,7 @@ const statusIcon = computed(
             :key="answer.source"
             class="knowledge-answer"
           >
-            <strong>{{ answer.source === "doc" ? "文档" : "Wiki" }}</strong>
+            <strong>{{ knowledgeSourceLabels[answer.source] }}</strong>
             <pre>{{ answer.answer }}</pre>
           </div>
         </template>
@@ -108,7 +108,7 @@ const statusIcon = computed(
               <div>
                 <strong>{{ ref.title }}</strong>
                 <small
-                  >{{ ref.source === "doc" ? "文档" : "Wiki"
+                  >{{ knowledgeSourceLabels[ref.source]
                   }}<template v-if="ref.kb"> · {{ ref.kb }}</template></small
                 >
                 <p v-if="ref.snippet">{{ ref.snippet }}</p>

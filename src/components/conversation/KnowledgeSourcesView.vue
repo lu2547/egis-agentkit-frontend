@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { FileText, BookOpen } from "lucide-vue-next";
-import type { KnowledgeReference } from "../../domain/turnPresentation";
+import { FileText, BookOpen, Globe } from "lucide-vue-next";
+import { knowledgeSourceLabels, type KnowledgeReference } from "../../domain/turnPresentation";
+
+const sourceIcons = { doc: FileText, wiki: BookOpen, web: Globe };
 
 defineProps<{ references: KnowledgeReference[] }>();
 </script>
@@ -28,15 +30,23 @@ defineProps<{ references: KnowledgeReference[] }>();
       >
         <p class="source-origin">
           <component
-            :is="reference.source === 'wiki' ? BookOpen : FileText"
+            :is="sourceIcons[reference.source]"
             :size="14"
             aria-hidden="true"
           />
           <span>{{
-            reference.kb || (reference.source === "wiki" ? "Wiki" : "文档")
+            reference.kb || knowledgeSourceLabels[reference.source]
           }}</span>
         </p>
-        <h3>{{ reference.title }}</h3>
+        <h3>
+          <a
+            v-if="reference.source === 'web' && reference.url && /^https?:\/\//i.test(reference.url)"
+            :href="reference.url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >{{ reference.title }}</a>
+          <template v-else>{{ reference.title }}</template>
+        </h3>
         <p v-if="reference.snippet" class="source-snippet">
           {{ reference.snippet }}
         </p>

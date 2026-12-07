@@ -21,7 +21,7 @@ test("brand and personal assistant settings live inside experts", async ({
     page.getByRole("tab", { name: /agent.md.*工作范围/ }),
   ).toBeVisible();
   await expect(
-    page.getByRole("tab", { name: /soul.md.*决策风格/ }),
+    page.getByRole("tab", { name: /soul.md.*协作风格/ }),
   ).toBeVisible();
   await expect(
     page.getByRole("tab", { name: /user.md.*业务背景/ }),

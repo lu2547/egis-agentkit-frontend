@@ -20,19 +20,19 @@ const tabs = [
     key: "agent_md",
     title: "工作范围",
     file: "agent.md",
-    description: "约定助理负责的工作范围、工作流程和交付规范。",
+    description: "可选，填写你希望助理长期承担的职责和工作范围。",
   },
   {
     key: "soul_md",
-    title: "决策风格",
+    title: "协作风格",
     file: "soul.md",
-    description: "约定助理的决策方式、语气风格和协作习惯。",
+    description: "可选，填写你偏好的沟通语气、详略和协作方式。",
   },
   {
     key: "user_md",
     title: "业务背景",
     file: "user.md",
-    description: "补充助理需要了解的业务背景和个人偏好。",
+    description: "可选，填写助理需要了解的业务背景和长期偏好。",
   },
 ] as const;
 const panelId = useId();

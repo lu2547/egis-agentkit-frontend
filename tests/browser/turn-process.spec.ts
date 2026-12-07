@@ -94,9 +94,9 @@ test("a slow parallel search stays visible until the single answer arrives", asy
     ...done("fast", "Read"),
   ]);
   const status = page.locator(".latest-activity");
-  await expect(status).toContainText("正在检索知识库");
+  await expect(status).toContainText("正在搜索知识");
   await page.clock.fastForward(11_000);
-  await expect(status).toContainText("仍在检索知识库");
+  await expect(status).toContainText("仍在搜索知识");
   await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
 
   await emit(request, [
@@ -125,7 +125,7 @@ test("knowledge search shows native execution states and structured references",
       tool_call_name: "KnowledgeBaseSearch",
     },
   ]);
-  await expect(page.locator(".latest-activity")).toContainText("正在检索知识库");
+  await expect(page.locator(".latest-activity")).toContainText("正在搜索知识");
   await page.locator(".process-heading").click();
   await page.getByRole("button", { name: "执行工具 1 次", exact: true }).click();
   const row = page.locator('[data-activity-id="tool:search"]');

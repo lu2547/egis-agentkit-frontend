@@ -369,6 +369,21 @@ test("retrieval and streaming do not expose the entry; completion only exposes c
   await expect(sources.getByText("未引用文档", { exact: true })).toHaveCount(0);
 });
 
+test("web citations open the matching original page from the sources tab", async ({ page, request }) => {
+  const url = "https://example.org/current-report";
+  const sources = [
+    { ...reference("公开公告", "较早的版本", "old", "web", 1), kb: "", url: "https://example.org/archive" },
+    { ...reference("公开公告", "本次引用的版本", "current", "web", 2), kb: "", url },
+  ];
+  await history(request, [reply("reply-web", sources, `请查阅[原文](${url})。`)]);
+  await page.goto("/tasks/s1");
+  await page.getByRole("button", { name: "引用来源 (1)", exact: true }).click();
+  const tab = page.getByRole("tabpanel", { name: "引用来源", exact: true });
+  await expect(tab.getByText("网页", { exact: true })).toBeVisible();
+  await expect(tab.getByRole("link", { name: "公开公告" })).toHaveAttribute("href", url);
+  await expect(tab.getByText("较早的版本")).toHaveCount(0);
+});
+
 test("a completed answer without explicit citations has no source entry", async ({
   page,
   request,
