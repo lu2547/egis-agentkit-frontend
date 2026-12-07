@@ -209,6 +209,8 @@ test("weekly template opens the editable schedule form and saves the chosen time
   await expect(editor.getByRole("combobox", { name: "权限" })).toHaveText(
     "完全访问",
   );
+  await expect(editor.getByText(".work/schedules/", { exact: true })).toBeVisible();
+  await expect(editor.getByText("artifacts/schedules/", { exact: true })).toBeVisible();
   await expect(editor.getByLabel("执行内容")).toHaveValue(instruction);
   await expect(editor.getByRole("combobox", { name: "重复方式" })).toHaveText(
     "每周",

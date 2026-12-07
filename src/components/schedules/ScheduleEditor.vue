@@ -408,11 +408,15 @@ function save() {
             />
           </div>
         </div>
-        <p v-if="form.permission_mode === 'bypass'" class="schedule-help">
-          定时任务可在项目沙箱内直接执行命令和脚本。
+        <p v-if="form.permission_mode === 'explore'" class="schedule-help">
+          只读探索可以查看项目文件，无法写入工作文件和产物。
         </p>
         <p v-else class="schedule-help">
-          后台执行时，需要人工确认的工具调用会被拒绝。
+          定时任务可读取项目文件。Bash 和 Python 只可写入
+          <code>.work/schedules/</code> 和 <code>artifacts/schedules/</code>。
+          <template v-if="form.permission_mode === 'dont_ask'">
+            需要人工确认的调用会被拒绝。
+          </template>
         </p>
         <div class="schedule-form-row schedule-editor-rule">
           <div class="schedule-field">
