@@ -357,6 +357,21 @@ export const manager = {
       { signal },
       { area, path, ...(recursive ? { recursive: "true" } : page) },
     ),
+  createFolder: (projectId: string, area: string, path: string, name: string) =>
+    http<WorkspaceFile>(
+      `${workspacePath(projectId)}/folders`,
+      json("POST", { area, path, name }),
+    ),
+  deleteFiles: (
+    projectId: string,
+    area: string,
+    path: string,
+    names: string[],
+  ) =>
+    http<{ deleted: string[]; failed: { path: string; message: string }[] }>(
+      `${workspacePath(projectId)}/files/batch-delete`,
+      json("POST", { area, path, names }),
+    ),
   deleteFile: (projectId: string, area: string, path: string) =>
     http<void>(
       `${workspacePath(projectId)}/files`,
@@ -368,13 +383,18 @@ export const manager = {
     file: File,
     signal?: AbortSignal,
     overwrite = false,
+    path = "",
   ) => {
     const body = new FormData();
     body.append("file", file);
     return http<WorkspaceFile>(
       `${workspacePath(projectId)}/files`,
       { method: "POST", body, signal },
-      { area: "uploads", overwrite: overwrite ? "true" : undefined },
+      {
+        area: "uploads",
+        path: path || undefined,
+        overwrite: overwrite ? "true" : undefined,
+      },
     );
   },
   deliver: (projectId: string, path: string) =>

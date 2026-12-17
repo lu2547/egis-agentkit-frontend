@@ -47,9 +47,12 @@ export async function uploadProjectFile(
   projectId: string,
   file: File,
   signal?: AbortSignal,
+  path = "",
 ) {
   try {
-    return await manager.uploadFile(projectId, file, signal);
+    return await (path
+      ? manager.uploadFile(projectId, file, signal, false, path)
+      : manager.uploadFile(projectId, file, signal));
   } catch (error) {
     if (
       !(error instanceof ApiError) ||
@@ -62,5 +65,7 @@ export async function uploadProjectFile(
   const overwrite = await confirmOverwrite(file.name, signal);
   signal?.throwIfAborted();
   if (!overwrite) throw new UploadCancelled(file);
-  return manager.uploadFile(projectId, file, signal, true);
+  return path
+    ? manager.uploadFile(projectId, file, signal, true, path)
+    : manager.uploadFile(projectId, file, signal, true);
 }

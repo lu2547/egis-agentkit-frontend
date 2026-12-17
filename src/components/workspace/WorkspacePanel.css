@@ -430,6 +430,13 @@
 .multi {
   flex: none;
   white-space: nowrap;
+  margin: 0;
+  align-self: center;
+}
+.new-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .workspace-start-artifacts time,
 .file-row time {
@@ -456,6 +463,17 @@
 .selection-tools button:not(:disabled) {
   color: var(--accent);
 }
+.selection-tools button {
+  margin: 0;
+  align-self: center;
+  white-space: nowrap;
+}
+.selection-tools .batch-delete {
+  margin-left: auto;
+}
+.selection-tools .batch-delete:not(:disabled) {
+  color: var(--danger);
+}
 .selection-tools input,
 .file-row input {
   accent-color: var(--accent);
@@ -476,7 +494,7 @@
   padding: 0 16px;
   font-size: 12px;
 }
-button:focus-visible {
+button:focus-visible:not([data-dialog-focus-return]) {
   outline: 2px solid var(--border-hover);
   outline-offset: -2px;
 }
@@ -576,4 +594,7 @@ button:focus-visible {
 .upload-error {
   margin: 0 16px 8px;
   overflow-wrap: anywhere;
+  max-height: 20vh;
+  overflow: auto;
+  white-space: pre-line;
 }

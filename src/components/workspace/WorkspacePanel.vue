@@ -11,6 +11,7 @@ import {
   Maximize2,
   Minimize2,
   FolderOpen,
+  FolderPlus,
   Bot,
   Package,
   ListChecks,
@@ -35,7 +36,10 @@ import {
   type WorkspaceLocation,
 } from "../../domain/workspaceView";
 import { useIdentity } from "../../composables/useIdentity";
-import { uploadProjectFile } from "../../composables/uploadProjectFile";
+import {
+  UploadCancelled,
+  uploadProjectFile,
+} from "../../composables/uploadProjectFile";
 import type { CollaboratorProgress, WorkspaceFile } from "../../types/api";
 import AppIcon from "../common/AppIcon.vue";
 import FileTypeIcon from "../common/FileTypeIcon.vue";
@@ -49,6 +53,7 @@ import type {
 import { isProjectFileReference } from "../../domain/previewReferences";
 import FilePreview from "./FilePreview.vue";
 import WorkspaceDeleteDialog from "./WorkspaceDeleteDialog.vue";
+import WorkspaceFolderDialog from "./WorkspaceFolderDialog.vue";
 import KnowledgeSourcesView from "../conversation/KnowledgeSourcesView.vue";
 import { replyKnowledgeReferences } from "../../domain/turnPresentation";
 
@@ -119,7 +124,8 @@ const files = ref<WorkspaceFile[]>([]),
   uploadError = ref(""),
   width = ref(500),
   resizing = ref(false),
-  uploading = ref(false);
+  uploadProgress = ref("");
+const uploading = computed(() => !!uploadProgress.value);
 const { user } = useIdentity();
 const {
   selecting,
@@ -258,7 +264,8 @@ watch(
 function refresh() {
   refreshPreviews();
   // A manual refresh in a preview also invalidates the cached folder listing.
-  if (tab.value === "preview" || tab.value === "worker") displayedRevision = undefined;
+  if (tab.value === "preview" || tab.value === "worker")
+    displayedRevision = undefined;
   if (tab.value === "start") void loadArtifacts();
   else void load();
 }
@@ -316,37 +323,81 @@ watch(
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   },
 );
-const deleteTarget = ref<WorkspaceFile | null>(null);
+const newFolder = ref<WorkspaceLocation | null>(null);
+const deleteTarget = ref<{
+  items: WorkspaceFile[];
+  location: WorkspaceLocation;
+  batch: boolean;
+} | null>(null);
 const deleting = ref(false),
   deleteError = ref("");
-function requestDelete(file: WorkspaceFile) {
-  deleteTarget.value = file;
+function displayedFolder(): WorkspaceLocation {
+  return displayedLocation.value ?? { area: "uploads", path: "" };
+}
+function folderCreated() {
+  newFolder.value = null;
+  emit("uploaded");
+  void load();
+}
+function requestDelete(file?: WorkspaceFile) {
+  if (loading.value || error.value || deleting.value || downloading.value)
+    return;
+  const items = file
+    ? [file]
+    : files.value.filter((f) => f.path && paths.value.has(f.path));
+  if (!items.length) return;
+  deleteTarget.value = { items, location: displayedFolder(), batch: !file };
   deleteError.value = "";
 }
 async function deleteFile() {
   const target = deleteTarget.value;
-  if (!props.projectId || !target || deleting.value || !target.path) return;
-  const targetScope = scopeId.value;
-  const area = target.area || currentLocation.value?.area || "uploads";
+  if (!props.projectId || !target || deleting.value || !target.items.length)
+    return;
+  const { area, path } = target.location;
   deleting.value = true;
   deleteError.value = "";
   try {
-    await manager.deleteFile(props.projectId, area, target.path);
-    if (scopeId.value !== targetScope) return;
+    let removed: string[];
+    if (target.batch) {
+      const result = await manager.deleteFiles(
+        props.projectId,
+        area,
+        path,
+        target.items.map((f) => f.name),
+      );
+      if (deleteTarget.value !== target) return;
+      removed = result.deleted;
+      if (result.failed.length) {
+        const failed = new Set(result.failed.map((f) => f.path));
+        target.items = target.items.filter((f) => failed.has(f.path));
+        deleteError.value = result.failed
+          .map((f) => `${f.path}：${f.message}`)
+          .join("\n");
+      }
+    } else {
+      const item = target.items[0]!;
+      await manager.deleteFile(props.projectId, area, item.path);
+      if (deleteTarget.value !== target) return;
+      removed = [item.path];
+    }
+    if (!deleteError.value) deleteTarget.value = null;
+    if (!removed.length) return;
+    const deleted = new Set(removed);
     panelTabs.removeFiles(
       (preview) =>
         preview.area === area &&
-        (preview.path === target.path ||
-          preview.path.startsWith(target.path + "/")),
+        removed.some(
+          (p) => preview.path === p || preview.path.startsWith(p + "/"),
+        ),
     );
     files.value = files.value.filter(
-      (file) => file.area !== area || file.path !== target.path,
+      (file) => file.area !== area || !deleted.has(file.path),
     );
-    deleteTarget.value = null;
+    clearSelection();
     emit("uploaded"); // Reuse the project file revision notification.
     await load();
   } catch (e) {
-    if (scopeId.value === targetScope) deleteError.value = errorText(e);
+    if (deleteTarget.value === target) deleteError.value = errorText(e);
   } finally {
     deleting.value = false;
   }
@@ -371,9 +422,10 @@ watch(
     directory.value = null;
     error.value = "";
     uploadError.value = "";
+    newFolder.value = null;
     deleteTarget.value = null;
     deleteError.value = "";
-    uploading.value = false;
+    uploadProgress.value = "";
     loading.value = false;
   },
   { immediate: true, flush: "sync" },
@@ -584,24 +636,55 @@ defineExpose({
 });
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement;
-  const file = input.files?.[0],
-    targetScope = scopeId.value;
-  if (!file || !props.projectId || uploading.value) return;
+  const batch = Array.from(input.files ?? []);
+  input.value = "";
+  const project = props.projectId;
+  if (
+    !batch.length ||
+    !project ||
+    uploading.value ||
+    loading.value ||
+    error.value
+  )
+    return;
+  const location = displayedFolder();
+  const path = location.area === "uploads" ? location.path : "";
+  const failures: string[] = [];
   uploadController = new AbortController();
   const signal = uploadController.signal;
-  uploading.value = true;
   uploadError.value = "";
   try {
-    await uploadProjectFile(props.projectId, file, signal);
-    if (signal.aborted || targetScope !== scopeId.value) return;
-    navigate(null);
-    await load();
+    // 同一批固定上传目录，逐个处理重名确认，避免多个弹窗重叠。
+    for (const [index, file] of batch.entries()) {
+      if (signal.aborted) return;
+      uploadProgress.value =
+        batch.length === 1 ? "上传中…" : `上传中 ${index + 1}/${batch.length}`;
+      try {
+        await uploadProjectFile(project, file, signal, path);
+      } catch (e) {
+        if (signal.aborted) return;
+        failures.push(
+          e instanceof UploadCancelled
+            ? e.message
+            : `${file.name}：${errorText(e)}`,
+        );
+      }
+    }
+    if (signal.aborted) return;
+    if (failures.length) {
+      const summary =
+        batch.length > 1
+          ? `成功上传 ${batch.length - failures.length}/${batch.length} 个文件。\n`
+          : "";
+      uploadError.value = summary + failures.join("\n");
+    }
+    if (failures.length === batch.length) return;
+    if (location.area !== "uploads" && displayedLocation.value === location)
+      navigate(null);
     emit("uploaded");
-  } catch (e) {
-    if (!signal.aborted) uploadError.value = errorText(e);
+    await load();
   } finally {
-    if (!signal.aborted) uploading.value = false;
-    input.value = "";
+    if (!signal.aborted) uploadProgress.value = "";
   }
 }
 let stopResize: (() => void) | undefined;
@@ -863,9 +946,17 @@ onUnmounted(() => {
                 >
               </div>
               <button
+                v-if="!selecting && projectId"
+                class="back multi new-folder"
+                :disabled="loading || !!error || uploading || deleting"
+                @click="newFolder = displayedFolder()"
+              >
+                <FolderPlus :size="15" aria-hidden="true" />新建文件夹
+              </button>
+              <button
                 v-if="!selecting && files.some((f) => f.path)"
                 class="back multi"
-                :disabled="loading || !!error"
+                :disabled="loading || !!error || uploading"
                 @click="selecting = true"
               >
                 多选
@@ -880,8 +971,17 @@ onUnmounted(() => {
               <label
                 v-if="!selecting && tab === 'workspace' && scopeId"
                 class="upload"
-                >{{ uploading ? "上传中…" : "上传"
-                }}<input type="file" :disabled="uploading" @change="upload"
+                :title="
+                  displayedLocation && displayedLocation.area !== 'uploads'
+                    ? '上传到工作空间根目录，可多选'
+                    : '上传到当前目录，可多选'
+                "
+                ><span aria-live="polite">{{ uploadProgress || "上传" }}</span
+                ><input
+                  type="file"
+                  multiple
+                  :disabled="uploading || loading || !!error"
+                  @change="upload"
               /></label>
             </div>
             <p
@@ -901,6 +1001,16 @@ onUnmounted(() => {
                   @change="toggleAll"
                 />全选已加载</label
               >
+              <button
+                class="back batch-delete"
+                :disabled="
+                  !paths.size || downloading || loading || deleting || !!error
+                "
+                @click="requestDelete()"
+              >
+                <AppIcon name="trash" :size="14" />
+                批量删除
+              </button>
               <button
                 class="back"
                 :disabled="!paths.size || downloading || loading || !!error"
@@ -1004,7 +1114,7 @@ onUnmounted(() => {
                     type="button"
                     class="file-delete"
                     :aria-label="`删除${file.name}`"
-                    :disabled="deleting || loading || !!error"
+                    :disabled="deleting || uploading || loading || !!error"
                     @click.stop="requestDelete(file)"
                   >
                     <AppIcon name="trash" :size="16" />
@@ -1058,10 +1168,17 @@ onUnmounted(() => {
         </section>
       </div></aside
   ></Transition>
+  <WorkspaceFolderDialog
+    v-if="newFolder && projectId"
+    :project-id="projectId"
+    :location="newFolder"
+    @cancel="newFolder = null"
+    @created="folderCreated"
+  />
   <WorkspaceDeleteDialog
     v-if="deleteTarget"
-    :name="deleteTarget.name"
-    :is-directory="deleteTarget.is_directory"
+    :items="deleteTarget.items"
+    :batch="deleteTarget.batch"
     :pending="deleting"
     :error="deleteError"
     @cancel="deleteTarget = null"
