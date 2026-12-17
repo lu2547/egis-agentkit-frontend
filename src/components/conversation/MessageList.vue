@@ -6,6 +6,7 @@ import { useScrollFollower } from "../../composables/useScrollFollower";
 import type { Msg, ToolCallBlock } from "@agentscope-ai/agentscope/message";
 import { ArrowDown } from "lucide-vue-next";
 import UserMessage from "./UserMessage.vue";
+import ConversationNavigator from "./ConversationNavigator.vue";
 import AssistantMessage from "./AssistantMessage.vue";
 import CollaboratorWorkEntry from "./CollaboratorWorkEntry.vue";
 import type { CollaboratorProgress } from "../../types/api";
@@ -54,7 +55,7 @@ const content = ref<HTMLElement | null>(null);
 const timeline = computed(() =>
   conversationTimeline(props.messages, props.collaborators),
 );
-const { sticky, onScroll, follow, scrollToBottom } = useScrollFollower(
+const { sticky, onScroll, follow, scrollToBottom, pause } = useScrollFollower(
   viewport,
   content,
 );
@@ -114,6 +115,15 @@ watch(
   },
 );
 
+function jumpToMessage(id: string, focus = false) {
+  const target = content.value?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+  if (!target) return false;
+  pause();
+  if (focus) target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "start" });
+  return true;
+}
+
 let trackedReply: string | undefined;
 let loadedBefore: string | undefined;
 let revealed = false;
@@ -130,12 +140,7 @@ watch(
       // Wait for the usual conversation scroll setup before moving to the reply.
       await nextTick();
       if (props.replyId !== replyId || revealed) return;
-      const target = content.value?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(replyId)}"]`);
-      if (!target) return;
-      revealed = true;
-      sticky.value = false;
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: "start" });
+      revealed = jumpToMessage(replyId, true);
     } else if (hasMore && messages[0] && loadedBefore !== messages[0].id) {
       loadedBefore = messages[0].id;
       emit("older");
@@ -171,6 +176,7 @@ watch(
           :tabindex="item.kind === 'message' && item.message.id === replyId ? -1 : undefined"
           class="message-entry"
           :class="{
+            'user-turn': item.kind === 'message' && item.message.role === 'user',
             'message-arriving': arriving.has(item.id),
             'collaborator-work-log': item.kind === 'collaborator',
           }"
@@ -234,6 +240,15 @@ watch(
         </div>
       </div>
     </div>
+    <ConversationNavigator
+      :timeline="timeline"
+      :session-id="sessionId"
+      :viewport="viewport"
+      :has-more="hasMore"
+      :loading="loading"
+      @older="emit('older')"
+      @jump="jumpToMessage"
+    />
     <button
       v-if="!sticky"
       type="button"

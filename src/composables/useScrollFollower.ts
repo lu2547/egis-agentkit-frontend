@@ -98,5 +98,5 @@ export function useScrollFollower(
     stop();
     dispose?.();
   });
-  return { sticky, follow, onScroll, scrollToBottom };
+  return { sticky, follow, onScroll, scrollToBottom, pause };
 }

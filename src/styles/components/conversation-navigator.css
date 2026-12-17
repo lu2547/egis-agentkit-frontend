@@ -1,0 +1,157 @@
+.turn-navigation {
+  --rail-size: 36px;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  container-type: inline-size;
+}
+.turn-track {
+  position: relative;
+  width: var(--rail-size);
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.turn-tick,
+.earlier {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 12px;
+  padding-left: 12px;
+  outline-offset: -1px;
+}
+.earlier {
+  height: 22px;
+  padding-left: 8px;
+  color: var(--muted);
+}
+.earlier:hover {
+  color: var(--text);
+}
+.turn-tick::before {
+  content: "";
+  width: 6px;
+  height: 2px;
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+}
+.turn-tick[aria-current]::before {
+  width: 13px;
+  background: var(--text);
+}
+.turn-tick.bookmarked::before {
+  width: 14px;
+  background: var(--annotation-blue);
+}
+.turn-tick:has(+ .previewed),
+.previewed + .turn-tick {
+  --near: 18px;
+}
+.turn-tick:has(+ .turn-tick + .previewed),
+.previewed + .turn-tick + .turn-tick {
+  --near: 12px;
+}
+.turn-tick:not(.previewed)::before {
+  min-width: var(--near, 0px);
+}
+.turn-tick.previewed::before {
+  width: 24px;
+  background: var(--text);
+}
+.turn-preview {
+  position: absolute;
+  left: var(--rail-size);
+  top: clamp(min(62px, 50%), var(--anchor-y), max(50%, 100% - 62px));
+  transform: translateY(-50%);
+  width: min(330px, 100% - var(--rail-size) - 10px);
+  padding-left: 9px;
+  pointer-events: auto;
+}
+.preview-card {
+  position: relative;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+:root[data-theme="dark"] .preview-card {
+  background: var(--hover);
+}
+.preview-text {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: inherit;
+  text-align: left;
+  font-size: 13px;
+  line-height: 20px;
+}
+.question {
+  display: block;
+  padding-right: 24px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.answer {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.bookmark {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.bookmark:hover,
+.bookmark[aria-pressed="true"] {
+  color: var(--text);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .turn-tick::before {
+    transition:
+      width 90ms,
+      min-width 90ms,
+      background-color 90ms;
+  }
+}
+@container (max-width: 540px) {
+  .turn-track,
+  .turn-preview {
+    --rail-size: 24px;
+  }
+  .turn-tick,
+  .earlier {
+    padding-left: 5px;
+  }
+  .turn-tick.previewed::before {
+    width: 18px;
+  }
+}
+@media (pointer: coarse) {
+  .turn-tick {
+    height: 26px;
+  }
+}
