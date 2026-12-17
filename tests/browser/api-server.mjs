@@ -334,16 +334,17 @@ createServer(async (req, res) => {
   if (p === "/__test/events" && req.method === "POST") {
     const input = await body(req);
     const task = tasks.find((item) => item.session_id === input.session_id);
-    if (!task?.activeReply)
+    const replyId = task?.activeReply || (streams.get(input.session_id)?.size && input.reply_id);
+    if (!replyId)
       return json(res, { detail: "No active fixture reply" }, 409);
-    if (input.events.some((event) => event.type === "REPLY_END"))
+    if (task && input.events.some((event) => event.type === "REPLY_END"))
       task.is_running = false;
     for (const event of input.events)
       emit(input.session_id, {
         id: crypto.randomUUID(),
         created_at: new Date().toISOString(),
         session_id: input.session_id,
-        reply_id: task.activeReply,
+        reply_id: replyId,
         ...event,
       });
     return json(res, {});

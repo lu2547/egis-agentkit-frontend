@@ -4,9 +4,9 @@ import { ChevronDown } from "lucide-vue-next";
 import type { ActivityGroup } from "../../domain/turnPresentation";
 import MotionCollapse from "../common/MotionCollapse.vue";
 import ProcessActivityRow from "./ProcessActivityRow.vue";
-const props = defineProps<{ group: ActivityGroup }>();
+const props = defineProps<{ group: ActivityGroup; initiallyOpen?: boolean }>();
 defineEmits<{ file: [path: string] }>();
-const opened = ref(false);
+const opened = ref(!!props.initiallyOpen);
 const id = useId();
 const title = computed(() =>
   props.group.toolCount

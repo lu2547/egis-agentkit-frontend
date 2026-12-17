@@ -11,10 +11,11 @@ const props = defineProps<{
   message: Msg;
   entries: ProcessEntry[];
   toolCount: number;
+  initiallyOpen?: boolean;
 }>();
 defineEmits<{ file: [path: string] }>();
 const now = ref(Date.now()),
-  opened = ref(false);
+  opened = ref(!!props.initiallyOpen);
 const bodyId = useId();
 const latestActivity = computed(() => {
   const activities = props.entries
@@ -110,6 +111,7 @@ const elapsed = computed(() => {
           <ProcessActivityGroup
             v-if="entry.type === 'activities'"
             :group="entry"
+            :initially-open="initiallyOpen"
             @file="$emit('file', $event)"
           />
           <div

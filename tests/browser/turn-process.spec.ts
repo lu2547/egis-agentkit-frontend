@@ -213,6 +213,235 @@ test("knowledge search shows native execution states and structured references",
   await expect(row.getByText("年金政策", { exact: true })).toBeVisible();
 });
 
+test("the expert tab reads the active reply checkpoint, streams command details and keeps them on completion", async ({
+  page,
+  request,
+}, testInfo) => {
+  const worker = {
+    worker_session_id: "research-worker",
+    worker_agent_id: "research-agent",
+    display_name: "研究专家",
+    reply_id: "r-1",
+    revision: 1,
+    status: "running",
+    started_at: new Date().toISOString(),
+    activities: [{ id: "shell", name: "Bash", state: "running" }],
+  };
+  const command = "python report.py --input 资料.xlsx --output 报告.pdf";
+  const input = JSON.stringify({ command, description: "生成报告" });
+  const result = "报告生成完成，共 12 页。";
+  const reply = {
+    id: worker.reply_id,
+    name: "research",
+    role: "assistant",
+    created_at: worker.started_at,
+    content: [
+      { type: "text", id: "intro", text: "先核对表格，再生成报告。" },
+      {
+        type: "tool_call",
+        id: "shell",
+        name: "Bash",
+        input,
+        state: "finished",
+      },
+      {
+        type: "tool_result",
+        id: "shell",
+        name: "Bash",
+        output: "",
+        state: "running",
+      },
+    ],
+  };
+  let finished = false;
+  await page.route("**/api/sessions/research-worker/messages?**", (route) => {
+    expect(new URL(route.request().url()).searchParams.get("agent_id")).toBe(
+      worker.worker_agent_id,
+    );
+    const saved = {
+      ...reply,
+      finished_at: new Date().toISOString(),
+      content: [
+        ...reply.content.slice(0, 2),
+        { ...reply.content[2], state: "success", output: result },
+        { type: "text", id: "answer", text: "请查收报告。" },
+      ],
+    };
+    return route.fulfill({
+      json: {
+        event_cursor: "checkpoint-1",
+        is_running: !finished,
+        has_more: false,
+        messages: [
+          {
+            ...reply,
+            id: "other",
+            content: [{ type: "text", id: "not-this", text: "旧回复不应出现" }],
+          },
+          finished ? saved : reply,
+        ],
+      },
+    });
+  });
+  await page.goto("/tasks/s1");
+  await page.locator(".composer textarea").fill("长任务：专家处理报表");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.locator(".process-heading")).toBeVisible();
+  await emit(request, [
+    { type: "CUSTOM", name: "collaborator_progress", value: worker },
+  ]);
+  const connected = page.waitForResponse((r) =>
+    r.url().includes("/sessions/research-worker/stream?"),
+  );
+  await page.getByRole("button", { name: "研究专家开始工作" }).click();
+  const panel = page.getByRole("region", {
+    name: worker.display_name,
+    exact: true,
+  });
+  const row = panel.locator('[data-activity-id="tool:shell"]');
+  await expect(row.locator("summary")).toContainText(command);
+  await expect(panel.getByText("先核对表格，再生成报告。")).toBeVisible();
+  await expect(panel).not.toContainText("旧回复不应出现");
+  const url = new URL((await connected).url());
+  expect(url.searchParams.get("after")).toBe("checkpoint-1");
+  expect(url.searchParams.get("agent_id")).toBe(worker.worker_agent_id);
+  await row.locator("summary").click();
+  await expect(row.locator("pre").first()).toContainText(command);
+  const response = await request.post(base + "/__test/events", {
+    data: {
+      session_id: worker.worker_session_id,
+      reply_id: worker.reply_id,
+      events: [
+        {
+          type: "TOOL_RESULT_TEXT_DELTA",
+          tool_call_id: "shell",
+          delta: result,
+        },
+        { type: "TOOL_RESULT_END", tool_call_id: "shell", state: "success" },
+        ...call("read", "Read", { file_path: "/workspace/报告.pdf" }),
+        ...done("read", "Read"),
+        ...text("answer", "请查收报告。"),
+      ],
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  await expect(row).toHaveAttribute("data-status", "success");
+  await expect(row.getByText(result, { exact: true })).toBeVisible();
+  await expect(
+    panel.locator('[data-activity-id="tool:read"] summary'),
+  ).toContainText("报告.pdf");
+  await expect(panel.getByText("请查收报告。")).toBeVisible();
+  await expect(page.locator(".message-list")).not.toContainText(command);
+  await panel.screenshot({
+    path: testInfo.outputPath("worker-command-details.png"),
+  });
+  finished = true;
+  await emit(request, [
+    {
+      type: "CUSTOM",
+      name: "collaborator_progress",
+      value: {
+        ...worker,
+        revision: 2,
+        status: "completed",
+        finished_at: new Date().toISOString(),
+      },
+    },
+  ]);
+  await expect(panel.getByRole("status")).toContainText("已完成");
+  await expect(row.getByText(result, { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "返回" }).click();
+  await page.getByRole("button", { name: "研究专家已完成" }).click();
+  await expect(row.locator("summary")).toContainText(command);
+  await row.locator("summary").click();
+  await expect(row.getByText(result, { exact: true })).toBeVisible();
+});
+
+test("an empty expert history replays only its own reply and stops streaming when switching tabs", async ({
+  page,
+  request,
+}) => {
+  const worker = {
+    worker_session_id: "live-worker",
+    worker_agent_id: "worker-agent",
+    display_name: "制图专家",
+    reply_id: "active",
+    revision: 1,
+    status: "running",
+    activities: [],
+  };
+  const other = {
+    ...worker,
+    worker_session_id: "other-worker",
+    display_name: "复核专家",
+  };
+  await page.route("**/api/manager/tasks/s1", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      json: {
+        ...(await response.json()),
+        collaborator_progress: [worker, other],
+      },
+    });
+  });
+  await page.goto("/tasks/s1");
+  const connected = page.waitForResponse((r) =>
+    r.url().includes("/sessions/live-worker/stream?"),
+  );
+  await page.getByRole("button", { name: "制图专家开始工作" }).click();
+  await connected;
+  const send = (events: unknown[]) =>
+    request.post(base + "/__test/events", {
+      data: {
+        session_id: worker.worker_session_id,
+        reply_id: worker.reply_id,
+        events,
+      },
+    });
+  const start = { type: "REPLY_START", name: "artist", role: "assistant" };
+  expect(
+    (
+      await send([
+        { ...start, reply_id: "previous" },
+        ...text("old", "其他轮次").map((event) => ({
+          ...event,
+          reply_id: "previous",
+        })),
+        start,
+        ...text("step", "正在逐页生成图表。"),
+        ...Array.from({ length: 21 }, (_, i) => [
+          ...call("page-" + i, "Bash", {
+            command: "python render.py --page " + (i + 1),
+          }),
+          ...done(
+            "page-" + i,
+            "Bash",
+            "success",
+            "已生成第 " + (i + 1) + " 页",
+          ),
+        ]).flat(),
+      ])
+    ).ok(),
+  ).toBeTruthy();
+  const panel = page.getByRole("region", {
+    name: worker.display_name,
+    exact: true,
+  });
+  await expect(panel.locator(".activity-row")).toHaveCount(21);
+  await expect(panel.locator(".activity-summary").first()).toContainText(
+    "python render.py --page 1",
+  );
+  await expect(panel.locator(".activity-summary").last()).toContainText(
+    "python render.py --page 21",
+  );
+  await expect(panel).not.toContainText("其他轮次");
+  await page.getByRole("button", { name: "复核专家开始工作" }).click();
+  await expect.poll(async () => (await send([])).status()).toBe(409);
+  await expect(
+    page.getByRole("region", { name: other.display_name, exact: true }),
+  ).not.toContainText("render.py");
+});
+
 test("expert work entries open full workspace tabs and switch between workers", async ({
   page,
   request,

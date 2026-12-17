@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from "vue";
-import { manager } from "../../api/manager";
-import { useAsyncData } from "../../composables/useAsyncData";
+import { useSkillNames } from "../../composables/useSkillNames";
 import { useScrollFollower } from "../../composables/useScrollFollower";
 import type { Msg, ToolCallBlock } from "@agentscope-ai/agentscope/message";
 import { ArrowDown } from "lucide-vue-next";
@@ -66,30 +65,7 @@ const recoverableReply = computed(() => {
   const performedTools = latest.content.some(block => block.type === "tool_call" || block.type === "tool_result");
   return { id: latest.id, label: performedTools ? "继续处理" : "重试" };
 });
-const calledSkills = computed(() => [...new Set(props.messages.flatMap((message) =>
-  message.content.flatMap((block) => {
-    if (block.type !== "tool_call" || block.name !== "Skill") return [];
-    try {
-      const input = JSON.parse(block.input) as { skill?: unknown };
-      return typeof input.skill === "string" ? [input.skill] : [];
-    } catch { return []; }
-  }),
-))]);
-const { data: skills, load: loadSkills } = useAsyncData(async () => {
-  const names = calledSkills.value;
-  const pages = await Promise.all(Array.from({ length: Math.ceil(names.length / 100) }, (_, index) =>
-    manager.skillNames(names.slice(index * 100, (index + 1) * 100)),
-  ));
-  return { items: pages.flatMap((page) => page.items) };
-});
-const skillNames = computed(() => {
-  const names = new Map<string, string>();
-  for (const skill of skills.value?.items ?? []) {
-    if (skill.runtime_name) names.set(skill.runtime_name, skill.display_name);
-  }
-  return names;
-});
-watch(() => calledSkills.value.join("\0"), (names) => { if (names) void loadSkills(); }, { immediate: true });
+const skillNames = useSkillNames(() => props.messages);
 const arriving = ref(new Set<string>());
 watch(
   () => props.messages.map((message) => message.id),

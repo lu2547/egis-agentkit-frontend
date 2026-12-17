@@ -6,14 +6,16 @@ import {
   LoaderCircle,
   Terminal,
 } from "lucide-vue-next";
-import { computed, ref, useId, watch } from "vue";
-import { errorText } from "../../api/http";
-import { runtime } from "../../api/runtime";
+import { computed, ref, useId } from "vue";
+import { useCollaboratorReply } from "../../composables/useCollaboratorReply";
+import { useSkillNames } from "../../composables/useSkillNames";
+import { useScrollFollower } from "../../composables/useScrollFollower";
+import { replyErrorText } from "../../domain/chatErrors";
 import { presentTurn, toolTitle } from "../../domain/turnPresentation";
 import type { CollaboratorProgress } from "../../types/api";
 import ExpertTrialLinks from "./ExpertTrialLinks.vue";
 import MarkdownContent from "./MarkdownContent.vue";
-import ProcessActivityRow from "./ProcessActivityRow.vue";
+import TurnProcess from "./TurnProcess.vue";
 
 const props = defineProps<{ progress: CollaboratorProgress }>();
 defineEmits<{ file: [path: string]; back: [] }>();
@@ -25,52 +27,29 @@ const labels = {
   failed: "执行失败",
   interrupted: "已停止",
 };
-const terminal = computed(() =>
-  ["completed", "failed", "interrupted"].includes(props.progress.status),
-);
 const activityLabels: Record<string, string> = {
   success: "完成",
   error: "失败",
   denied: "已拒绝",
   interrupted: "已停止",
 };
-const presentation = ref<ReturnType<typeof presentTurn>>();
-const retry = ref(0);
-const readError = ref("");
 const id = useId();
-
-watch(
-  [() => props.progress.reply_id, terminal, retry],
-  async ([replyId, finished], _, onCleanup) => {
-    presentation.value = undefined;
-    readError.value = "";
-    if (!replyId || !finished) return;
-    const controller = new AbortController();
-    onCleanup(() => controller.abort());
-    try {
-      const { worker_session_id: worker, worker_agent_id: agent } =
-        props.progress;
-      // The terminal SSE frame can arrive just before native message persistence.
-      for (const delay of [0, 180, 400, 800, 1400]) {
-        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-        controller.signal.throwIfAborted();
-        const history = await runtime.history(worker, agent, controller.signal);
-        controller.signal.throwIfAborted();
-        const reply = history.messages.find(
-          (message) => message.id === replyId,
-        );
-        if (reply?.finished_at && reply.role === "assistant") {
-          presentation.value = presentTurn(reply);
-          return;
-        }
-      }
-      readError.value = "专家回复暂未同步";
-    } catch (cause) {
-      if (!controller.signal.aborted) readError.value = errorText(cause);
-    }
-  },
-  { immediate: true },
+const { reply, terminal, problem, retry } = useCollaboratorReply(
+  () => props.progress,
 );
+const skillNames = useSkillNames(() => (reply.value ? [reply.value] : []));
+const presentation = computed(() =>
+  reply.value ? presentTurn(reply.value, skillNames.value) : undefined,
+);
+const replyError = computed(() =>
+  replyErrorText(
+    reply.value?.error ||
+      (reply.value?.finished_reason === "error" ? {} : null),
+  ),
+);
+const viewport = ref<HTMLElement | null>(null);
+const content = ref<HTMLElement | null>(null);
+const { onScroll } = useScrollFollower(viewport, content);
 </script>
 
 <template>
@@ -102,70 +81,61 @@ watch(
         {{ labels[progress.status] }}
       </span>
     </header>
-    <div class="worker-body">
-      <template v-for="entry in presentation?.entries" :key="entry.id">
-        <details v-if="entry.type === 'activities'" open>
+    <div ref="viewport" class="worker-body" @scroll.passive="onScroll">
+      <div ref="content" :key="progress.reply_id">
+        <TurnProcess
+          v-if="reply && presentation"
+          :message="reply"
+          :entries="presentation.entries"
+          :tool-count="presentation.toolCount"
+          initially-open
+          @file="$emit('file', $event)"
+        />
+        <details
+          v-if="!presentation?.toolCount && progress.activities.length"
+          open
+        >
           <summary>
-            <ChevronDown :size="14" />{{
-              entry.toolCount ? `执行工具 ${entry.toolCount} 次` : "思考过程"
-            }}
+            <ChevronDown :size="14" />执行工具
+            {{ progress.activities.length }} 次
           </summary>
           <ol>
-            <li v-for="item in entry.items" :key="item.id">
-              <ProcessActivityRow
-                :activity="item"
-                @file="$emit('file', $event)"
-              />
+            <li
+              v-for="activity in progress.activities"
+              :key="activity.id"
+              class="live-action"
+            >
+              <Terminal :size="15" aria-hidden="true" />
+              <span
+                :class="{
+                  'running-shimmer': !terminal && activity.state === 'running',
+                }"
+                >{{ toolTitle(activity.name) }}</span
+              >
+              <small>{{
+                activityLabels[activity.state] ||
+                (terminal ? "已结束" : "处理中")
+              }}</small>
             </li>
           </ol>
         </details>
+        <p v-if="!terminal && !reply && !progress.activities.length">
+          {{ progress.status === "waiting" ? "等待确认" : "正在准备任务…" }}
+        </p>
         <MarkdownContent
-          v-else
-          :text="entry.text"
+          v-if="presentation?.answer"
+          :text="presentation.answer"
           @file="$emit('file', $event)"
         />
-      </template>
-      <details
-        v-if="!presentation?.toolCount && progress.activities.length"
-        open
-      >
-        <summary>
-          <ChevronDown :size="14" />执行工具 {{ progress.activities.length }} 次
-        </summary>
-        <ol>
-          <li
-            v-for="activity in progress.activities"
-            :key="activity.id"
-            class="live-action"
-          >
-            <Terminal :size="15" aria-hidden="true" />
-            <span
-              :class="{
-                'running-shimmer': !terminal && activity.state === 'running',
-              }"
-              >{{ toolTitle(activity.name) }}</span
-            >
-            <small>{{
-              activityLabels[activity.state] || (terminal ? "已结束" : "处理中")
-            }}</small>
-          </li>
-        </ol>
-      </details>
-      <p v-if="!terminal && !progress.activities.length">
-        {{ progress.status === "waiting" ? "等待确认" : "正在准备任务…" }}
-      </p>
-      <MarkdownContent
-        v-if="presentation?.answer"
-        :text="presentation.answer"
-        @file="$emit('file', $event)"
-      />
-      <ExpertTrialLinks
-        v-if="presentation"
-        :trials="presentation.expertTrials"
-      />
-      <p v-if="readError" role="alert">
-        {{ readError }} <button @click="retry++">重试</button>
-      </p>
+        <ExpertTrialLinks
+          v-if="presentation"
+          :trials="presentation.expertTrials"
+        />
+        <p v-if="replyError" role="alert">{{ replyError }}</p>
+        <p v-if="problem" role="alert">
+          {{ problem }} <button @click="retry">重试</button>
+        </p>
+      </div>
     </div>
   </section>
 </template>
@@ -217,7 +187,10 @@ p {
   font-size: 12px;
 }
 .worker-body {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
   padding: 20px 22px 40px;
   font-size: 14px;
