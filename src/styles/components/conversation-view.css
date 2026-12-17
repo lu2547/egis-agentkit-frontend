@@ -1,5 +1,7 @@
 
 .conversation-layout {
+  --conversation-header-height: 65px;
+  container: conversation / inline-size;
   display: flex;
   height: 100%;
   position: relative;
@@ -12,24 +14,13 @@
   flex-direction: column;
   height: 100%;
 }
-.collaborator-windows-anchor {
-  position: relative;
-  flex: none;
-  height: 0;
+@container conversation (min-width: 941px) {
+  .chat-column:has(+ .overview-slot) > .task-header {
+    width: 100cqw;
+  }
 }
-.collaborator-windows {
-  position: absolute;
-  z-index: 12;
-  inset-block-start: 8px;
-  inset-inline-end: 12px;
-  width: min(244px, calc(100% - 24px));
-  max-height: min(56dvh, 420px);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow-y: auto;
-  border-radius: 9px;
-  box-shadow: var(--shadow);
+.overview-slot:has(+ .workspace-leave-active) {
+  display: none;
 }
 .runtime-row {
   padding: 8px 23px;
@@ -47,7 +38,7 @@
   justify-content: space-between;
   gap: 15px;
   padding: 17px 29px;
-  height: 65px;
+  height: var(--conversation-header-height);
   border-bottom: 1px solid var(--border);
   flex: none;
 }

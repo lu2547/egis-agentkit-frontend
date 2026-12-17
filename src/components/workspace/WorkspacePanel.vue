@@ -2,7 +2,8 @@
 import { computed, ref, watch, onUnmounted, nextTick } from "vue";
 import type { Msg } from "@agentscope-ai/agentscope/message";
 import { manager } from "../../api/manager";
-import { workspace, type FileChange } from "../../api/workspace";
+import { useWorkspaceDownload } from "../../composables/useWorkspaceDownload";
+import CollaboratorPanel from "../conversation/CollaboratorPanel.vue";
 import {
   PanelRightClose,
   RotateCw,
@@ -10,7 +11,7 @@ import {
   Maximize2,
   Minimize2,
   FolderOpen,
-  FileDiff,
+  Bot,
   Package,
   ListChecks,
   LayoutTemplate,
@@ -35,7 +36,7 @@ import {
 } from "../../domain/workspaceView";
 import { useIdentity } from "../../composables/useIdentity";
 import { uploadProjectFile } from "../../composables/uploadProjectFile";
-import type { WorkspaceFile } from "../../types/api";
+import type { CollaboratorProgress, WorkspaceFile } from "../../types/api";
 import AppIcon from "../common/AppIcon.vue";
 import FileTypeIcon from "../common/FileTypeIcon.vue";
 import AsyncState from "../common/AsyncState.vue";
@@ -58,6 +59,7 @@ const props = withDefaults(
     revision: string;
     visible: boolean;
     messages?: Msg[];
+    workers?: CollaboratorProgress[];
     plan?: { id: string; subject: string; state: string }[];
   }>(),
   { messages: () => [], plan: () => [] },
@@ -65,6 +67,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: [];
   uploaded: [];
+  workerBack: [id: string];
   reference: [value: PreviewReference, accept: PreviewAcceptance];
 }>();
 const previews = new Map<string, InstanceType<typeof FilePreview>>();
@@ -104,6 +107,11 @@ const scopeId = computed(() =>
 );
 const directory = ref<WorkspaceLocation | null>(null);
 const artifactDirectory = ref("");
+const displayedLocation = ref<WorkspaceLocation | null>(null);
+const fileCursor = ref<string | null>(null);
+const loadingMore = ref(false);
+let displayedTab: "workspace" | "artifacts" | undefined;
+const fileTree = ref<HTMLElement | null>(null);
 const expanded = ref(false);
 const files = ref<WorkspaceFile[]>([]),
   loading = ref(false),
@@ -113,17 +121,34 @@ const files = ref<WorkspaceFile[]>([]),
   resizing = ref(false),
   uploading = ref(false);
 const { user } = useIdentity();
+const {
+  selecting,
+  paths,
+  downloadError,
+  downloading,
+  current: downloadName,
+  all,
+  toggleAll,
+  clearSelection,
+  download,
+} = useWorkspaceDownload(() => props.projectId, files);
+const updated = new Intl.DateTimeFormat("sv-SE", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+function modifiedTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : updated.format(date);
+}
 const taskStateLabels: Record<string, string> = {
   pending: "待开始",
   in_progress: "进行中",
   completed: "已完成",
 };
-const changeLabels = { created: "新增", modified: "修改", deleted: "删除" };
-const changes = ref<FileChange[]>([]),
-  nextCursor = ref<number | null>(null),
-  scanError = ref("");
 let controller: AbortController | null = null;
-let changeController: AbortController | null = null;
 let uploadController: AbortController | null = null;
 const selectionKey = computed(() =>
   user.value && scopeId.value
@@ -141,7 +166,9 @@ const tab = panelTabs.page;
 const sourceReferences = computed(() => {
   const selected = panelTabs.active.value;
   if (selected?.kind !== "sources") return [];
-  const message = props.messages.find((message) => message.id === selected.replyId);
+  const message = props.messages.find(
+    (message) => message.id === selected.replyId,
+  );
   return message ? replyKnowledgeReferences(message) : [];
 });
 const activePreview = computed(() => selected.value?.id || "");
@@ -151,20 +178,46 @@ const panelId = (id: string) => `workspace-page-${encodeURIComponent(id)}`;
 const pageIcons = {
   start: LayoutTemplate,
   workspace: FolderOpen,
-  changes: FileDiff,
+  worker: Bot,
   artifacts: Package,
   plan: ListChecks,
   sources: BookOpen,
 };
 const startEntries = [
   { kind: "workspace", label: "查看工作空间", icon: FolderOpen },
-  { kind: "changes", label: "查看变更", icon: FileDiff },
   { kind: "artifacts", label: "查看产物", icon: Package },
 ] as const;
 const artifacts = ref<WorkspaceFile[]>([]);
 const artifactsLoading = ref(false),
   artifactsError = ref("");
 let artifactController: AbortController | null = null;
+// 与面板切换导致的取消分开，超时需要显示重试入口。
+async function fetchListing(
+  projectId: string,
+  signal: AbortSignal,
+  area: Area,
+  path: string,
+  recursive = false,
+  cursor?: string,
+) {
+  const timeout = new AbortController();
+  const timer = window.setTimeout(() => timeout.abort(), 15_000);
+  try {
+    return await manager.files(
+      projectId,
+      area,
+      path,
+      AbortSignal.any([signal, timeout.signal]),
+      recursive,
+      recursive ? undefined : { limit: 50, cursor },
+    );
+  } catch (cause) {
+    if (timeout.signal.aborted) throw new Error("目录加载超时，请重试。");
+    throw cause;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 async function loadArtifacts() {
   artifactController?.abort();
   if (!props.visible || tab.value !== "start" || !props.projectId) return;
@@ -174,11 +227,11 @@ async function loadArtifacts() {
   artifactsLoading.value = true;
   artifactsError.value = "";
   try {
-    const result = await manager.files(
+    const result = await fetchListing(
       props.projectId,
+      signal,
       "artifacts",
       "",
-      signal,
       true,
     );
     if (!signal.aborted && targetScope === scopeId.value)
@@ -204,8 +257,9 @@ watch(
 );
 function refresh() {
   refreshPreviews();
-  if (tab.value === "changes") void loadChanges();
-  else if (tab.value === "start") void loadArtifacts();
+  // A manual refresh in a preview also invalidates the cached folder listing.
+  if (tab.value === "preview" || tab.value === "worker") displayedRevision = undefined;
+  if (tab.value === "start") void loadArtifacts();
   else void load();
 }
 function registerPreview(node: unknown, key: string) {
@@ -285,6 +339,9 @@ async function deleteFile() {
         (preview.path === target.path ||
           preview.path.startsWith(target.path + "/")),
     );
+    files.value = files.value.filter(
+      (file) => file.area !== area || file.path !== target.path,
+    );
     deleteTarget.value = null;
     emit("uploaded"); // Reuse the project file revision notification.
     await load();
@@ -301,16 +358,16 @@ watch(
   selectionKey,
   () => {
     controller?.abort();
-    changeController?.abort();
+    clearSelection();
     uploadController?.abort();
     artifactController?.abort();
     artifacts.value = [];
     artifactsError.value = "";
     artifactDirectory.value = "";
     files.value = [];
-    changes.value = [];
-    nextCursor.value = null;
-    scanError.value = "";
+    fileCursor.value = null;
+    displayedLocation.value = null;
+    displayedTab = undefined;
     directory.value = null;
     error.value = "";
     uploadError.value = "";
@@ -339,7 +396,9 @@ const currentLocation = computed(() =>
     : directory.value,
 );
 const crumbs = computed(() => {
-  const location = currentLocation.value;
+  const location = files.value.length
+    ? displayedLocation.value
+    : currentLocation.value;
   if (!location) return [];
   const result: { label: string; location: WorkspaceLocation }[] = [];
   if (location.area !== "uploads" && tab.value !== "artifacts")
@@ -358,36 +417,25 @@ const crumbs = computed(() => {
     })),
   );
 });
-async function loadChanges(more = false) {
-  changeController?.abort();
-  if (!props.visible || tab.value !== "changes" || !props.projectId) return;
-  changeController = new AbortController();
-  const signal = changeController.signal,
-    targetScope = scopeId.value;
-  loading.value = true;
-  error.value = "";
-  try {
-    const result = await workspace.changes(
-      props.projectId,
-      more ? (nextCursor.value ?? undefined) : undefined,
-      signal,
-    );
-    if (!signal.aborted && targetScope === scopeId.value) {
-      changes.value = more ? [...changes.value, ...result.items] : result.items;
-      nextCursor.value = result.next_cursor;
-      scanError.value = result.scan_error?.message || "";
-    }
-  } catch (e) {
-    if (!signal.aborted) error.value = errorText(e);
-  } finally {
-    if (!signal.aborted) loading.value = false;
-  }
-}
-async function load() {
+let displayedRevision: string | undefined;
+let folderScroll = 0;
+async function load(more = false) {
+  if (more && (loading.value || !fileCursor.value)) return;
   controller?.abort();
-  if (!props.visible || !["workspace", "artifacts"].includes(tab.value || ""))
+  loading.value = false;
+  const targetTab = tab.value;
+  const targetRevision = props.revision;
+  if (
+    !props.visible ||
+    (targetTab !== "workspace" && targetTab !== "artifacts")
+  )
     return;
-  files.value = [];
+  if (displayedTab !== targetTab || !props.projectId) {
+    clearSelection();
+    files.value = [];
+    fileCursor.value = null;
+    displayedLocation.value = null;
+  }
   error.value = "";
   if (!props.projectId) {
     loading.value = false;
@@ -396,19 +444,35 @@ async function load() {
   controller = new AbortController();
   const signal = controller.signal,
     targetScope = scopeId.value;
+  loadingMore.value = more;
   loading.value = true;
   try {
     const location = currentLocation.value;
-    const result = await manager.files(
+    const result = await fetchListing(
       props.projectId,
+      signal,
       location?.area || "uploads",
       location?.path || "",
-      signal,
+      false,
+      more ? (fileCursor.value ?? undefined) : undefined,
     );
-    if (!signal.aborted && targetScope === scopeId.value)
-      files.value = location
-        ? result.items.map((file) => ({ ...file, area: location.area }))
-        : workspaceRootFiles(result.items);
+    if (signal.aborted || targetScope !== scopeId.value) return;
+    const area = location?.area ?? "uploads";
+    const rows = result.items.map((file) => ({
+      ...file,
+      area,
+    }));
+    // 根目录的 .work 和产物是虚拟入口，只在第一页加入。
+    if (more) files.value.push(...rows);
+    else {
+      if (!downloading.value) clearSelection();
+      files.value = location ? rows : workspaceRootFiles(rows);
+      if (fileTree.value) fileTree.value.scrollTop = 0;
+    }
+    displayedTab = targetTab;
+    displayedRevision = targetRevision;
+    displayedLocation.value = location;
+    fileCursor.value = result.next_cursor ?? null;
   } catch (e) {
     if (!signal.aborted) error.value = errorText(e);
   } finally {
@@ -416,26 +480,66 @@ async function load() {
   }
 }
 watch(
-  () => [
-    props.visible,
-    scopeId.value,
-    props.revision,
-    tab.value,
-    currentLocation.value,
-  ],
-  () => {
-    void load();
-    void loadChanges();
+  [() => props.visible, scopeId, () => props.revision, tab, currentLocation],
+  (_, [, , , previousTab]) => {
+    if (fileTree.value && tab.value !== displayedTab)
+      folderScroll = fileTree.value.scrollTop;
+    const returning = previousTab === "preview" || previousTab === "worker";
+    if (
+      returning &&
+      props.visible &&
+      displayedTab &&
+      displayedTab === tab.value &&
+      displayedRevision === props.revision &&
+      !error.value &&
+      displayedLocation.value?.area === currentLocation.value?.area &&
+      displayedLocation.value?.path === currentLocation.value?.path
+    ) {
+      void nextTick(() => {
+        if (fileTree.value) fileTree.value.scrollTop = folderScroll;
+      });
+    } else void load();
     void loadArtifacts();
   },
   { immediate: true },
 );
+const activeWorker = computed(() => {
+  const item = panelTabs.active.value;
+  return item?.kind === "worker"
+    ? props.workers?.find(
+        (worker) => worker.worker_session_id === item.workerId,
+      )
+    : undefined;
+});
+watch(
+  () => props.workers,
+  (workers) => {
+    for (const item of panelTabs.tabs.value)
+      if (
+        item.kind === "worker" &&
+        !workers?.some((worker) => worker.worker_session_id === item.workerId)
+      )
+        panelTabs.close(item);
+  },
+);
+function backFromWorker() {
+  const item = panelTabs.active.value;
+  if (item?.kind !== "worker") return;
+  panelTabs.close(item);
+  emit("workerBack", item.workerId);
+}
 function showTab(next: Exclude<WorkspacePage, "start">) {
   panelTabs.openPage(next);
 }
 function navigate(location: WorkspaceLocation | null) {
   if (tab.value === "artifacts") artifactDirectory.value = location?.path || "";
   else directory.value = location;
+}
+function clickRow(file: WorkspaceFile) {
+  if (downloading.value) return;
+  if (!selecting.value || !file.path) return choose(file);
+  if (paths.value.has(file.path)) paths.value.delete(file.path);
+  else paths.value.add(file.path);
 }
 function choose(file: WorkspaceFile) {
   const area = file.area || currentLocation.value?.area || "uploads";
@@ -456,7 +560,28 @@ function openArtifacts() {
 function openSources(replyId: string) {
   panelTabs.openSources(replyId);
 }
-defineExpose({ openReference, openFile, openTab: showTab, openArtifacts, openSources });
+function showOverviewPage(page: "artifacts" | "workspace" | "plan") {
+  if (page === "workspace") directory.value = null;
+  if (page === "artifacts") artifactDirectory.value = "";
+  panelTabs.openPage(page);
+}
+function showOverviewFile(file: WorkspaceFile) {
+  if (file.is_directory)
+    showOverviewPage(file.area === "artifacts" ? "artifacts" : "workspace");
+  choose(file);
+}
+defineExpose({
+  showOverviewPage,
+  showOverviewFile,
+  plan,
+  activeWorker,
+  openWorker: panelTabs.openWorker,
+  openReference,
+  openFile,
+  openTab: showTab,
+  openArtifacts,
+  openSources,
+});
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0],
@@ -508,7 +633,6 @@ function drag(event: PointerEvent) {
 onUnmounted(() => {
   stopResize?.();
   controller?.abort();
-  changeController?.abort();
   uploadController?.abort();
   artifactController?.abort();
 });
@@ -677,9 +801,15 @@ onUnmounted(() => {
                   <ul>
                     <li v-for="file in artifacts.slice(0, 6)" :key="file.path">
                       <button :title="file.path" @click="choose(file)">
-                        <FileTypeIcon :name="file.name" :size="19" /><span>{{
-                          file.name
-                        }}</span>
+                        <FileTypeIcon :name="file.name" :size="19" /><span
+                          >{{ file.name
+                          }}<time
+                            v-if="modifiedTime(file.modified_at)"
+                            :datetime="file.modified_at"
+                            :title="`更新时间 ${new Date(file.modified_at).toLocaleString()}`"
+                            >{{ modifiedTime(file.modified_at) }}</time
+                          ></span
+                        >
                       </button>
                     </li>
                   </ul>
@@ -687,7 +817,18 @@ onUnmounted(() => {
               </section>
             </div>
           </section>
-          <KnowledgeSourcesView v-else-if="tab === 'sources'" :references="sourceReferences" />
+          <CollaboratorPanel
+            v-else-if="tab === 'worker' && activeWorker"
+            :key="activeWorker.worker_session_id"
+            :id="`collaborator-window-${activeWorker.worker_session_id}`"
+            :progress="activeWorker"
+            @back="backFromWorker"
+            @file="openFile($event, 'work')"
+          />
+          <KnowledgeSourcesView
+            v-else-if="tab === 'sources'"
+            :references="sourceReferences"
+          />
           <section v-else-if="tab === 'plan'" class="plan">
             <div v-if="!plan.length" class="empty-message">
               <h3>暂无计划</h3>
@@ -721,7 +862,24 @@ onUnmounted(() => {
                   </button></template
                 >
               </div>
-              <label v-if="tab === 'workspace' && scopeId" class="upload"
+              <button
+                v-if="!selecting && files.some((f) => f.path)"
+                class="back multi"
+                :disabled="loading || !!error"
+                @click="selecting = true"
+              >
+                多选
+              </button>
+              <button
+                v-if="selecting"
+                class="back multi"
+                @click="clearSelection"
+              >
+                {{ downloading ? "取消打包" : "取消" }}
+              </button>
+              <label
+                v-if="!selecting && tab === 'workspace' && scopeId"
+                class="upload"
                 >{{ uploading ? "上传中…" : "上传"
                 }}<input type="file" :disabled="uploading" @change="upload"
               /></label>
@@ -733,10 +891,54 @@ onUnmounted(() => {
             >
               {{ uploadError }}
             </p>
-            <div class="file-tree">
+            <div v-if="selecting" class="selection-tools">
+              <label
+                ><input
+                  type="checkbox"
+                  :checked="all"
+                  :indeterminate="paths.size > 0 && !all"
+                  :disabled="downloading"
+                  @change="toggleAll"
+                />全选已加载</label
+              >
+              <button
+                class="back"
+                :disabled="!paths.size || downloading || loading || !!error"
+                @click="download"
+              >
+                <AppIcon name="download" :size="14" />
+                {{ downloading ? "正在打包…" : `打包下载 (${paths.size})` }}
+              </button>
+            </div>
+            <p v-if="downloadError" class="error upload-error" role="alert">
+              {{ downloadError }}
+            </p>
+            <p v-if="downloading && downloadName" class="packing" role="status">
+              {{ downloadName }}
+            </p>
+            <div
+              v-if="files.length && (error || (loading && !loadingMore))"
+              class="directory-status"
+              role="status"
+            >
+              <template v-if="error">
+                <span>{{ error }}</span>
+                <button class="back" @click="load(loadingMore)">
+                  重新加载
+                </button>
+              </template>
+              <span v-else
+                >正在加载{{
+                  currentLocation?.path ||
+                  workspaceAreaLabel[currentLocation?.area || "uploads"] ||
+                  "工作空间"
+                }}…</span
+              >
+            </div>
+            <div ref="fileTree" class="file-tree" :aria-busy="loading">
               <AsyncState
-                :loading="loading"
-                :error="error"
+                :loading="loading && !files.length"
+                :error="files.length ? '' : error"
                 :empty="!files.length"
                 :empty-title="
                   scopeId
@@ -750,91 +952,75 @@ onUnmounted(() => {
                     ? '当前项目的资料和过程文件会显示在这里。'
                     : '选择项目后可上传资料并查看项目文件。'
                 "
-                @retry="load"
+                @retry="load()"
                 ><div
                   v-for="file in files"
                   :key="`${file.area}:${file.is_directory}:${file.path}`"
                   class="file-row"
-                  @click="choose(file)"
+                  @click="clickRow(file)"
                   :class="{
                     'is-hidden-directory':
                       tab === 'workspace' &&
-                      !directory &&
+                      !displayedLocation &&
                       file.area === 'work' &&
                       file.is_directory,
                   }"
                 >
-                  <button type="button" class="file-open" @click.stop="choose(file)">
+                  <input
+                    v-if="selecting && file.path"
+                    type="checkbox"
+                    v-model="paths"
+                    :value="file.path"
+                    :aria-label="`选择${file.name}`"
+                    :disabled="downloading"
+                    @click.stop
+                  />
+                  <button
+                    type="button"
+                    class="file-open"
+                    :disabled="downloading"
+                    @click.stop="clickRow(file)"
+                  >
                     <AppIcon
                       v-if="file.is_directory"
                       name="folder"
                       :size="24"
                     />
                     <FileTypeIcon v-else :name="file.name" :size="26" />
-                    <span :title="file.name">{{ file.name }}</span
+                    <span :title="file.name"
+                      >{{ file.name
+                      }}<time
+                        v-if="modifiedTime(file.modified_at)"
+                        :datetime="file.modified_at"
+                        :title="`更新时间 ${new Date(file.modified_at).toLocaleString()}`"
+                        >{{ modifiedTime(file.modified_at) }}</time
+                      ></span
                     ><small v-if="!file.is_directory"
                       >{{ Math.ceil(file.size / 1024) }} KB</small
                     ><AppIcon v-else name="chevron" :size="12" />
                   </button>
                   <button
-                    v-if="file.path"
+                    v-if="file.path && !selecting"
                     type="button"
                     class="file-delete"
                     :aria-label="`删除${file.name}`"
-                    :disabled="deleting"
+                    :disabled="deleting || loading || !!error"
                     @click.stop="requestDelete(file)"
                   >
                     <AppIcon name="trash" :size="16" />
                   </button>
                 </div>
-              </AsyncState></div
-          ></template>
-          <section v-else-if="tab === 'changes'" class="changes-view">
-            <div class="changes-heading">
-              <span>当前项目的文件变更</span><span>{{ changes.length }}</span>
-            </div>
-            <p class="changes-description">
-              仅记录当前项目的文件变更，时间为观察时间。
-            </p>
-            <p v-if="scanError" class="changes-description" role="status">
-              最近一次扫描未完成：{{ scanError }}
-            </p>
-            <AsyncState
-              :loading="loading"
-              :error="error"
-              :empty="!changes.length"
-              empty-title="暂无本地文件变更"
-              empty-text="已有文件作为基线，不会显示为新增。"
-              @retry="loadChanges()"
-              ><ul class="changes-list">
-                <li v-for="change in changes" :key="change.change_id">
-                  <button
-                    type="button"
-                    :disabled="change.change_type === 'deleted'"
-                    :title="change.path"
-                    @click="openFile(change.path, change.area)"
-                  >
-                    <FileTypeIcon :name="change.path" :size="26" /><span
-                      class="change-name"
-                      ><strong>{{ change.path.split("/").pop() }}</strong
-                      ><small
-                        >{{ workspaceDisplayPath(change.area, change.path) }} ·
-                        观察于
-                        {{
-                          new Date(change.observed_at).toLocaleString()
-                        }}</small
-                      ></span
-                    ><span class="change-status">{{
-                      changeLabels[change.change_type]
-                    }}</span>
-                  </button>
-                </li>
-              </ul>
-              <button v-if="nextCursor" class="back" @click="loadChanges(true)">
-                加载更多
-              </button></AsyncState
-            >
-          </section>
+                <button
+                  v-if="fileCursor && !error && (!loading || loadingMore)"
+                  class="back directory-more"
+                  :disabled="loading"
+                  @click="load(true)"
+                >
+                  {{ loading ? "正在加载…" : "加载更多" }}
+                </button>
+              </AsyncState>
+            </div></template
+          >
         </div>
         <section
           v-show="tab === 'preview'"
@@ -858,7 +1044,11 @@ onUnmounted(() => {
                 :project-id="projectId"
                 :area="item.area"
                 :path="item.path"
-                :active="visible && tab === 'preview' && activePreview === previewKey(item)"
+                :active="
+                  visible &&
+                  tab === 'preview' &&
+                  activePreview === previewKey(item)
+                "
                 :anchor="item.anchor"
                 @reference="(value, accept) => emit('reference', value, accept)"
                 @saved="emit('uploaded')"

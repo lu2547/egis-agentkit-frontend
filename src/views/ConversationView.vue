@@ -17,12 +17,13 @@ import {
   sameExpert,
 } from "../domain/expertInvitations";
 import CollaboratorChips from "../components/conversation/CollaboratorChips.vue";
-import CollaboratorWindow from "../components/conversation/CollaboratorWindow.vue";
+import WorkspaceOverview from "../components/workspace/WorkspaceOverview.vue";
 import ConversationTopbar from "../components/layout/ConversationTopbar.vue";
 import { useRuntimeOptions } from "../composables/useRuntimeOptions";
 import { useConversation } from "../composables/useConversation";
 import { useIdentity } from "../composables/useIdentity";
 import { useAttachments } from "../composables/useAttachments";
+import { UploadCancelled } from "../composables/uploadProjectFile";
 import { ApiError } from "../api/http";
 import { chatErrorText as errorText } from "../domain/chatErrors";
 import { useReplyArtifacts } from "../composables/useReplyArtifacts";
@@ -48,49 +49,32 @@ const route = useRoute(),
 const runtime = useRuntimeOptions();
 void runtime.load();
 const settingsPending = conversation.settingsPending;
-const openedWorkerWindows = ref(new Set<string>());
-const minimizedWorkerWindows = ref(new Set<string>());
 const collaboratorEntries = computed(() =>
   Array.from(conversation.collaboratorProgress.value.values()),
 );
 const activeWorkers = computed(() =>
   collaboratorEntries.value.filter(worker => ["queued", "running", "waiting"].includes(worker.status)),
 );
-const visibleWorkerWindows = computed(() =>
-  collaboratorEntries.value.filter((worker) =>
-    openedWorkerWindows.value.has(worker.worker_session_id),
-  ),
-);
-const expandedWorkerWindows = computed(() =>
-  new Set(
-    [...openedWorkerWindows.value].filter(
-      (id) => !minimizedWorkerWindows.value.has(id),
-    ),
-  ),
-);
-function showWorkerWindow(id: string) {
-  if (!conversation.collaboratorProgress.value.has(id)) return;
-  openedWorkerWindows.value.add(id);
-  minimizedWorkerWindows.value.delete(id);
-  void nextTick(() =>
-    document.getElementById(`collaborator-window-${id}`)?.focus({ preventScroll: true }),
-  );
+const expandedWorkers = computed(() => {
+  const id = workspaceOpen.value && workspace.value?.activeWorker?.worker_session_id;
+  return new Set(id ? [id] : []);
+});
+let returnToOverview = false;
+async function showWorker(id: string) {
+  const worker = conversation.collaboratorProgress.value.get(id);
+  if (!worker) return;
+  returnToOverview = !workspaceOpen.value;
+  workspaceOpen.value = true;
+  workspace.value?.openWorker(id, worker.display_name);
+  await nextTick();
+  document.getElementById(`collaborator-window-${id}`)?.focus({ preventScroll: true });
 }
-function minimizeWorkerWindow(id: string, minimized: boolean) {
-  if (minimized) minimizedWorkerWindows.value.add(id);
-  else minimizedWorkerWindows.value.delete(id);
-}
-function closeWorkerWindow(id: string) {
-  openedWorkerWindows.value.delete(id);
-  minimizedWorkerWindows.value.delete(id);
+function backFromWorker(id: string) {
+  if (returnToOverview) workspaceOpen.value = false;
   void nextTick(() =>
     document.getElementById(`collaborator-entry-${id}`)?.focus({ preventScroll: true }),
   );
 }
-watch(() => route.params.sessionId, () => {
-  openedWorkerWindows.value.clear();
-  minimizedWorkerWindows.value.clear();
-});
 const stagedExperts = ref<Collaborator[]>([]);
 const removingExperts = ref(new Set<string>());
 const invitationDirty = ref(false);
@@ -451,7 +435,7 @@ async function attach(files: File[]) {
     );
   } catch (error) {
     if (generation === current && sid.value === targetSid)
-      conversation.error.value = errorText(error);
+      conversation.error.value = error instanceof UploadCancelled ? error.message : errorText(error);
   } finally {
     if (generation === current && sid.value === targetSid) {
       fileRevision.value++;
@@ -638,20 +622,6 @@ async function openSources(replyId: string) {
         @update:search-query="searchQuery = $event"
         @search-next="searchNext"
       />
-      <div v-if="visibleWorkerWindows.length" class="collaborator-windows-anchor">
-        <div class="collaborator-windows" aria-label="专家运行进度">
-          <CollaboratorWindow
-            v-for="progress in visibleWorkerWindows"
-            :id="`collaborator-window-${progress.worker_session_id}`"
-            :key="`${sid}:${progress.worker_session_id}`"
-            :progress="progress"
-            :minimized="minimizedWorkerWindows.has(progress.worker_session_id)"
-            @update:minimized="minimizeWorkerWindow(progress.worker_session_id, $event)"
-            @close="closeWorkerWindow(progress.worker_session_id)"
-            @file="openFile($event, 'work')"
-          />
-        </div>
-      </div>
       <div v-if="runtime.error.value" class="error" role="alert">
         {{ runtime.error.value }}
       </div>
@@ -736,8 +706,8 @@ async function openSources(replyId: string) {
           "
           :messages="visibleMessages"
           :collaborators="collaboratorEntries"
-          :expanded-workers="expandedWorkerWindows"
-          @collaborator="showWorkerWindow"
+          :expanded-workers="expandedWorkers"
+          @collaborator="showWorker"
           :preparing="conversation.state.value.isPreparing || !!openingMessage || conversation.executionPhase.value?.phase === 'memory'"
           :preparing-text="conversation.executionPhase.value?.phase === 'memory' ? '记忆整理中' : steeringQueue.waitingForExecution.value ? '排队等待执行' : undefined"
           :display-names="conversation.task.value?.agent_display_names"
@@ -921,7 +891,21 @@ async function openSources(replyId: string) {
         </TaskComposer>
       </div>
     </div>
+    <WorkspaceOverview
+      v-if="!workspaceOpen && projectId && conversation.task.value"
+      :key="sid"
+      :project-id="projectId"
+      :revision="workspaceRevision"
+      :workers="collaboratorEntries"
+      :plan="workspace?.plan ?? []"
+      :outputs="Object.values(artifactsByReply).flat()"
+      @worker="showWorker"
+      @page="workspaceOpen = true; workspace?.showOverviewPage($event)"
+      @file="workspaceOpen = true; workspace?.showOverviewFile($event)"
+    />
     <WorkspacePanel
+      :workers="collaboratorEntries"
+      @worker-back="backFromWorker"
       v-if="conversation.task.value || projectId"
       ref="workspace"
       :project-id="projectId"

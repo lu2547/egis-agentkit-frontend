@@ -350,11 +350,12 @@ export const manager = {
     path = "",
     signal?: AbortSignal,
     recursive = false,
+    page?: { limit: number; cursor?: string },
   ) =>
-    http<{ items: WorkspaceFile[] }>(
+    http<{ items: WorkspaceFile[]; next_cursor?: string | null }>(
       `${workspacePath(projectId)}/files`,
       { signal },
-      { area, path, ...(recursive ? { recursive: "true" } : {}) },
+      { area, path, ...(recursive ? { recursive: "true" } : page) },
     ),
   deleteFile: (projectId: string, area: string, path: string) =>
     http<void>(

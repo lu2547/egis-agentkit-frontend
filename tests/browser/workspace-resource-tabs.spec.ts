@@ -55,7 +55,7 @@ test("a restored entry page reloads its artifacts and opens one directly", async
 });
 
 for (const theme of ["light", "dark"]) {
-  test(`${theme} new tab opens workspace, changes, artifacts and files in one strip`, async ({
+  test(`${theme} new tab omits changes and opens workspace, artifacts and files in one strip`, async ({
     page,
   }, testInfo) => {
     await page.addInitScript(
@@ -74,7 +74,7 @@ for (const theme of ["light", "dark"]) {
     ).toBeVisible();
     await expect(
       panel.getByRole("button", { name: "查看变更", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
       panel.getByRole("button", { name: "查看产物", exact: true }),
     ).toBeVisible();
@@ -84,14 +84,6 @@ for (const theme of ["light", "dark"]) {
     await page.screenshot({
       path: testInfo.outputPath(`workspace-start-${theme}.png`),
     });
-    await panel.getByRole("button", { name: "查看变更", exact: true }).click();
-    await expect(
-      tabs.getByRole("tab", { name: "变更", exact: true }),
-    ).toHaveAttribute("aria-selected", "true");
-    await expect(
-      tabs.getByRole("tab", { name: "新标签页", exact: true }),
-    ).toHaveCount(0);
-    await panel.getByRole("button", { name: "新标签页", exact: true }).click();
     await panel.getByRole("button", { name: "查看产物", exact: true }).click();
     await expect(
       tabs.getByRole("tab", { name: "产物", exact: true }),
@@ -111,9 +103,9 @@ for (const theme of ["light", "dark"]) {
       .locator(".file-open")
       .filter({ hasText: "项目说明.txt" })
       .click();
-    await expect(tabs.getByRole("tab")).toHaveCount(5);
+    await expect(tabs.getByRole("tab")).toHaveCount(4);
     await page.reload();
-    await expect(tabs.getByRole("tab")).toHaveCount(5);
+    await expect(tabs.getByRole("tab")).toHaveCount(4);
     await expect(
       tabs.getByRole("tab", { name: "项目说明.txt", exact: true }),
     ).toHaveAttribute("aria-selected", "true");

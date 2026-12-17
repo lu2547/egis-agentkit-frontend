@@ -106,6 +106,8 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       panel.getByRole("heading", { name: "彩色格式图标预览" }),
     ).toBeVisible();
+    // Upload completion refreshes the manifest. Let the route finish before teardown.
+    const refreshed = page.waitForResponse("**/api/manager/tasks/s1/artifacts");
     await page.locator('.composer input[type="file"]').setInputFiles({
       name: "Main.java",
       mimeType: "text/plain",
@@ -115,5 +117,6 @@ for (const theme of ["light", "dark"] as const) {
       "src",
       "/file-icons/java.svg",
     );
+    expect((await refreshed).ok()).toBe(true);
   });
 }

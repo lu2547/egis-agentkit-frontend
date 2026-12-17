@@ -35,16 +35,16 @@ function setup(canClose: (tab: WorkspaceTab) => boolean = () => true) {
 it("replaces an entry page with its destination and reuses an already open page", () => {
   const { state } = setup();
   state.newTab();
-  state.openPage("changes");
+  state.openPage("plan");
   expect(state.tabs.value.map((tab) => tab.kind)).toEqual([
     "workspace",
-    "changes",
+    "plan",
   ]);
   state.newTab();
   state.openPage("workspace");
   expect(state.tabs.value.map((tab) => tab.kind)).toEqual([
     "workspace",
-    "changes",
+    "plan",
   ]);
   expect(state.page.value).toBe("workspace");
 });
@@ -78,7 +78,7 @@ it("selects a neighbour on close and provides an entry page after the final tab 
 });
 it("restores ordered pages and files per conversation without persisting preview contents or anchors", async () => {
   const { state, file, id, key } = setup();
-  state.openPage("changes");
+  state.openPage("plan");
   state.openFile(file("one.md"));
   state.selected.value!.anchor = { checksum: "not-persisted" } as never;
   await nextTick();
@@ -91,7 +91,7 @@ it("restores ordered pages and files per conversation without persisting preview
   id.value = "project:p:session:s1";
   expect(state.tabs.value.map((tab) => tab.kind)).toEqual([
     "workspace",
-    "changes",
+    "plan",
     "file",
   ]);
   expect(state.selected.value?.path).toBe("one.md");
@@ -115,14 +115,44 @@ it("opens reply sources as normal tabs, reuses an existing source tab and preser
   state.openSources("reply-1");
   state.newTab();
   state.openSources("reply-1");
-  expect(state.tabs.value.map((tab) => tab.kind)).toEqual(["workspace", "file", "sources"]);
+  expect(state.tabs.value.map((tab) => tab.kind)).toEqual([
+    "workspace",
+    "file",
+    "sources",
+  ]);
   expect(state.files.value.map((tab) => tab.path)).toEqual(["report.md"]);
   state.openSources("reply-2");
   await nextTick();
   id.value = "project:p:session:s2";
   expect(state.tabs.value.map((tab) => tab.kind)).toEqual(["workspace"]);
   id.value = "project:p:session:s1";
-  expect(state.active.value).toEqual({ kind: "sources", id: "sources:reply-2", replyId: "reply-2" });
+  expect(state.active.value).toEqual({
+    kind: "sources",
+    id: "sources:reply-2",
+    replyId: "reply-2",
+  });
   state.close(state.active.value!);
   expect(state.active.value?.id).toBe("sources:reply-1");
+});
+
+it("drops previously saved change pages and ephemeral expert tabs", async () => {
+  const { state, id, key } = setup();
+  await nextTick();
+  const old = key.value;
+  id.value = "other";
+  await nextTick();
+  saved.set(
+    old,
+    JSON.stringify({
+      active: "page:changes",
+      tabs: [{ id: "page:changes", kind: "changes" }],
+    }),
+  );
+  id.value = "project:p:session:s1";
+  expect(state.page.value).toBe("workspace");
+  state.openWorker("worker-1", "写作专家");
+  state.openWorker("worker-1", "写作专家");
+  expect(state.tabs.value).toHaveLength(2);
+  await nextTick();
+  expect(saved.get(old)).not.toContain("worker-1");
 });

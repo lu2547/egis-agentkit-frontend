@@ -30,7 +30,7 @@ const done = (
   { type: "TOOL_RESULT_END", tool_call_id: id, state },
 ];
 
-test("expert work stays above the growing assistant answer and still opens its window", async ({
+test("expert work stays above the growing assistant answer and opens its workspace tab", async ({
   page, request,
 }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem("pension-gpt-theme", "dark"));
@@ -213,7 +213,7 @@ test("knowledge search shows native execution states and structured references",
   await expect(row.getByText("年金政策", { exact: true })).toBeVisible();
 });
 
-test("expert work entries open compact windows at the top right", async ({
+test("expert work entries open full workspace tabs and switch between workers", async ({
   page,
   request,
 }, testInfo) => {
@@ -251,33 +251,21 @@ test("expert work entries open compact windows at the top right", async ({
   await expect(secondEntry).toBeVisible();
   await expect(page.locator(".collaborator-window")).toHaveCount(0);
   await firstEntry.click();
-  await secondEntry.click();
+  const panel = page.locator(".workspace-panel");
+  const first = panel.getByRole("region", { name: "Skills 助手", exact: true });
+  const second = panel.getByRole("region", { name: "文档专家", exact: true });
   await expect(firstEntry).toHaveAttribute("aria-expanded", "true");
-  const first = page.getByRole("region", { name: "Skills 助手", exact: true });
-  const second = page.getByRole("region", { name: "文档专家", exact: true });
-  const running = first.getByRole("status");
-  const spinner = running.locator("svg");
-  const activeTool = first.getByText("创建技能");
-  await expect(activeTool).toBeVisible();
-  await expect(activeTool).toHaveCSS("animation-name", "activity-shimmer");
-  await expect(spinner).toHaveCSS("animation-name", /^collaborator-spin/);
+  await expect(first.getByText("创建技能")).toBeVisible();
+  await expect(first.getByRole("status")).toContainText("正在处理");
+  const bounds = (await first.boundingBox())!;
+  expect(bounds.width).toBeGreaterThan(360);
+  expect(bounds.height).toBeGreaterThan(700);
+  await secondEntry.click();
   await expect(second.getByText("读取文件")).toBeVisible();
-  const top = (await first.boundingBox())!;
-  const bottom = (await second.boundingBox())!;
-  const chat = (await page.locator(".chat-column").boundingBox())!;
-  expect(top.y - chat.y).toBeLessThan(85);
-  expect(chat.x + chat.width - top.x - top.width).toBeLessThan(25);
-  expect(top.width).toBeLessThanOrEqual(260);
-  expect(bottom.y).toBeGreaterThanOrEqual(top.y + top.height);
-  await page.screenshot({ path: testInfo.outputPath("expert-work-windows.png") });
-  await first.getByRole("button", { name: "缩小专家窗口" }).click();
-  await expect(spinner).toBeVisible();
-  await expect(first.getByText("创建技能")).toBeHidden();
-  await expect(second.getByText("读取文件")).toBeVisible();
-  await firstEntry.click();
-  await expect(activeTool).toBeVisible();
-  await expect(first).toHaveCount(1);
-  await first.getByRole("button", { name: "缩小专家窗口" }).click();
+  await expect(firstEntry).toHaveAttribute("aria-expanded", "false");
+  await panel.getByRole("tab", {name:"Skills 助手"}).click();
+  await expect(first).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("expert-work-panel.png") });
   await page.route("**/api/sessions/skills-worker/messages?**", (route) => {
     expect(new URL(route.request().url()).searchParams.get("agent_id")).toBe("skills-agent");
     const timestamp = new Date().toISOString();
@@ -312,24 +300,8 @@ test("expert work entries open compact windows at the top right", async ({
     "Skills 助手开始工作", "文档专家开始工作", "Skills 助手已完成",
   ]);
   await page.screenshot({ path: testInfo.outputPath("expert-work-start-and-finish.png") });
-  await expect(spinner).toHaveCount(0);
-  await first.getByRole("button", { name: "展开专家窗口" }).click();
   await expect(first.getByText("周报技能已登记。")).toBeVisible();
-  const titleSize = await first
-    .locator(".worker-name")
-    .evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
-  for (const text of [
-    "登记结果",
-    "周报技能已登记。",
-    "交付物",
-    "artifacts/weekly-report/SKILL.md",
-  ]) {
-    const size = await first
-      .getByText(text, { exact: true })
-      .evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
-    expect(size, text).toBeLessThan(titleSize);
-  }
-  await first.getByRole("button", { name: "关闭专家窗口 Skills 助手" }).click();
+  await first.getByRole("button", { name: "返回" }).click();
   await expect(first).toHaveCount(0);
   await expect(firstEntry).toBeVisible();
   await expect(firstEntry).toBeFocused();
@@ -348,7 +320,7 @@ test("expert work entries open compact windows at the top right", async ({
   await expect(page.locator(".collaborator-window")).toHaveCount(0);
   await firstEntry.click();
   await secondEntry.click();
-  await expect(first.getByRole("button", { name: "缩小专家窗口" })).toBeVisible();
+  await expect(first).toHaveCount(0);
   await expect(second.getByText("读取文件")).toBeVisible();
   await emit(request, [{
     type: "CUSTOM", name: "collaborator_progress_removed",
@@ -380,13 +352,18 @@ test("an expert work entry opens and closes within a narrow viewport", async ({ 
   await entry.click();
   const window = page.getByRole("region", { name: "文档专家", exact: true });
   await expect(window.getByText("读取文件")).toBeVisible();
-  const bounds = (await window.boundingBox())!;
-  expect(bounds.x).toBeGreaterThanOrEqual(0);
-  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  await expect.poll(() => window.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
+  expect((await window.boundingBox())!.x).toBeGreaterThanOrEqual(0);
   await page.screenshot({ path: testInfo.outputPath("expert-work-narrow.png") });
-  await window.getByRole("button", { name: "关闭专家窗口 文档专家" }).click();
+  await window.getByRole("button", { name: "返回" }).click();
   await expect(window).toHaveCount(0);
   await expect(entry).toHaveAttribute("aria-expanded", "false");
+  const toggle = page.getByRole("button", {name:"切换工作区概览"});
+  await toggle.click();
+  const overview = page.getByRole("complementary", {name:"工作区概览"});
+  await expect(overview.getByText("文档专家")).toBeVisible();
+  await toggle.click();
+  await expect(overview).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
 
@@ -708,3 +685,122 @@ for (const theme of ["light", "dark"] as const) {
     await expect(process).toHaveAttribute("aria-expanded", "false");
   });
 }
+
+test("collapsed workspace overview links plan, experts, uploads and outputs", async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("pension-gpt-theme", "dark"),
+  );
+  await page.route("**/api/manager/tasks/s1", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({
+      json: {
+        ...(await response.json()),
+        plan: [{ id: "1", subject: "核对本月数据", state: "in_progress" }],
+        collaborator_progress: ["running", "completed"].map((status, n) => ({
+          worker_session_id: "worker-" + n,
+          worker_agent_id: "agent-" + n,
+          display_name: n ? "复核专家" : "写作专家",
+          revision: 1,
+          status,
+          activities: [],
+        })),
+      },
+    });
+  });
+  await page.route("**/api/manager/projects/project-1/files?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const name =
+      params.get("area") === "uploads" ? "本月统计.xlsx" : "月度总结.md";
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            name,
+            path: name,
+            is_directory: false,
+            size: 13,
+            modified_at: "2026-12-15T11:45:00Z",
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/manager/projects/project-1/file?**", (route) =>
+    route.fulfill({ body: "月度总结内容", contentType: "text/plain" }),
+  );
+  await page.goto("/tasks/s1");
+  const panel = page.locator(".workspace-panel");
+  const overview = page.getByRole("complementary", { name: "工作区概览" });
+  const hide = panel.getByRole("button", { name: "关闭工作空间" });
+  await expect(overview).toHaveCount(0);
+  await hide.click();
+  for (const label of [
+    "计划",
+    "核对本月数据",
+    "子智能体",
+    "正在运行",
+    "已结束",
+    "来源",
+    "本月统计.xlsx",
+    "输出内容",
+    "月度总结.md",
+  ])
+    await expect(overview).toContainText(label);
+  await expect(panel).toBeHidden();
+  const bounds = await overview.boundingBox();
+  const header = await page.locator(".task-header").boundingBox();
+  expect(bounds!.width).toBe(240);
+  expect(bounds!.y - header!.y - header!.height).toBeGreaterThanOrEqual(16);
+  expect(bounds!.height).toBeLessThanOrEqual(330);
+  expect(header!.x + header!.width).toBeGreaterThan(bounds!.x + bounds!.width);
+  await page.screenshot({
+    path: testInfo.outputPath("overview.png"),
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "切换浅色模式", exact: true }).click();
+  await page.screenshot({
+    path: testInfo.outputPath("overview-light.png"),
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "添加资源", exact: true }).click();
+  await page.getByRole("menuitem", { name: "专家", exact: true }).hover();
+  await expect(page.getByPlaceholder("搜索专家")).toBeVisible();
+  expect((await page.locator(".picker-panel").boundingBox())!.width).toBe(
+    bounds!.width,
+  );
+  await page.keyboard.press("Escape");
+  const groups = [
+    ["计划", "核对本月数据"],
+    ["子智能体", "写作专家"],
+    ["来源", "本月统计.xlsx"],
+    ["输出内容", "月度总结.md"],
+  ] as const;
+  for (const [title, item] of groups) {
+    await overview.locator("summary").filter({ hasText: title }).click();
+    await expect(overview.getByText(item)).toBeHidden();
+  }
+  await page.screenshot({
+    path: testInfo.outputPath("overview-folded.png"),
+    animations: "disabled",
+  });
+  for (const [title, item] of groups) {
+    await overview.locator("summary").filter({ hasText: title }).press("Enter");
+    await expect(overview.getByText(item)).toBeVisible();
+  }
+  await overview.getByText("复核专家").click();
+  await expect(overview).toHaveCount(0);
+  await expect(panel.getByRole("tab", { name: "复核专家" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await hide.click();
+  await overview.getByText("核对本月数据").click();
+  await expect(panel.locator(".plan")).toContainText("核对本月数据");
+  await hide.click();
+  await overview.getByText("月度总结.md").click();
+  await expect(panel.locator(".file-preview:visible")).toContainText(
+    "月度总结内容",
+  );
+});

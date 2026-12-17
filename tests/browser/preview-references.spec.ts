@@ -313,9 +313,8 @@ test("failed send keeps the reference and switching conversations clears it", as
   await expect(page.locator(".composer .preview-reference-card")).toHaveCount(
     1,
   );
-  await expect(
-    page.getByText("fixture send failed", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("上游服务暂时不可用");
+  await expect(page.getByText("fixture send failed")).toHaveCount(0);
   await page
     .getByRole("link", { name: "新建任务", exact: true })
     .first()

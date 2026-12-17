@@ -2,8 +2,7 @@ import { computed, ref, watch, type Ref } from "vue";
 import type { PreviewAnchor } from "../domain/previewReferences";
 import type { WorkspaceArea } from "../domain/workspaceView";
 
-export type WorkspacePage =
-  "start" | "workspace" | "changes" | "artifacts" | "plan";
+export type WorkspacePage = "start" | "workspace" | "artifacts" | "plan";
 export interface WorkspaceFileTab {
   kind: "file";
   id: string;
@@ -14,11 +13,13 @@ export interface WorkspaceFileTab {
   loaded?: boolean;
 }
 export type WorkspaceTab =
-  WorkspaceFileTab | { kind: "sources"; id: string; replyId: string } | { kind: WorkspacePage; id: string };
+  | WorkspaceFileTab
+  | { kind: "worker"; id: string; workerId: string; name: string }
+  | { kind: "sources"; id: string; replyId: string }
+  | { kind: WorkspacePage; id: string };
 export const workspaceTabLabels: Record<WorkspacePage, string> = {
   start: "新标签页",
   workspace: "工作空间",
-  changes: "变更",
   artifacts: "产物",
   plan: "计划",
 };
@@ -28,11 +29,12 @@ export function workspaceFileKey(
   return `file:${file.scopeId}:${file.area}:${file.path}`;
 }
 export function workspaceTabTitle(tab: WorkspaceTab) {
+  if (tab.kind === "worker") return tab.name;
   return tab.kind === "file"
     ? tab.path.split("/").pop()!
     : tab.kind === "sources"
       ? "引用来源"
-    : workspaceTabLabels[tab.kind];
+      : workspaceTabLabels[tab.kind];
 }
 
 /** 所有工作区页面共用一个有序标签集；文件实例的编辑状态由预览组件自己持有。 */
@@ -86,6 +88,9 @@ export function useWorkspaceTabs(
   function openFile(file: Omit<WorkspaceFileTab, "kind" | "id">) {
     open({ ...file, kind: "file", id: workspaceFileKey(file) });
   }
+  function openWorker(workerId: string, name: string) {
+    open({ kind: "worker", id: `worker:${workerId}`, workerId, name });
+  }
   function openSources(replyId: string) {
     open({ kind: "sources", id: `sources:${replyId}`, replyId });
   }
@@ -132,8 +137,10 @@ export function useWorkspaceTabs(
                 scopeId: item.scopeId,
               };
             } else if (
-              item?.kind === "sources" && typeof item.replyId === "string" &&
-              item.replyId && item.id === `sources:${item.replyId}`
+              item?.kind === "sources" &&
+              typeof item.replyId === "string" &&
+              item.replyId &&
+              item.id === `sources:${item.replyId}`
             ) {
               tab = { kind: "sources", id: item.id, replyId: item.replyId };
             } else if (
@@ -170,20 +177,22 @@ export function useWorkspaceTabs(
       sessionStorage.setItem(
         storageKey.value,
         JSON.stringify({
-          active: activeId.value,
-          tabs: tabs.value.map((tab) =>
-            tab.kind === "file"
-              ? {
-                  kind: tab.kind,
-                  id: tab.id,
-                  path: tab.path,
-                  area: tab.area,
-                  scopeId: tab.scopeId,
-                }
-              : tab.kind === "sources"
-                ? { kind: tab.kind, id: tab.id, replyId: tab.replyId }
-                : { kind: tab.kind, id: tab.id },
-          ),
+          active: active.value?.kind === "worker" ? "" : activeId.value,
+          tabs: tabs.value
+            .filter((tab) => tab.kind !== "worker")
+            .map((tab) =>
+              tab.kind === "file"
+                ? {
+                    kind: tab.kind,
+                    id: tab.id,
+                    path: tab.path,
+                    area: tab.area,
+                    scopeId: tab.scopeId,
+                  }
+                : tab.kind === "sources"
+                  ? { kind: tab.kind, id: tab.id, replyId: tab.replyId }
+                  : { kind: tab.kind, id: tab.id },
+            ),
         }),
       );
     },
@@ -201,6 +210,7 @@ export function useWorkspaceTabs(
     openPage,
     openFile,
     openSources,
+    openWorker,
     close,
     removeFiles,
   };
